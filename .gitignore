@@ -1,0 +1,33 @@
+# Environment and secrets
+.env
+.env.local
+*.pem
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Project workspaces (generated)
+workspace/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Node (if generated apps appear under repo root accidentally)
+node_modules/
+.next/
