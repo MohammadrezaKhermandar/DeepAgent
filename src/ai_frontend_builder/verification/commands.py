@@ -26,6 +26,13 @@ COMMAND_ARGV: dict[BuildCommandType, tuple[str, ...]] = {
     BuildCommandType.LINT: ("lint",),
     BuildCommandType.TYPECHECK: ("typecheck",),
     BuildCommandType.BUILD: ("build",),
+    BuildCommandType.PLAYWRIGHT_INSTALL_CHROMIUM: (
+        "exec",
+        "playwright",
+        "install",
+        "chromium",
+    ),
+    BuildCommandType.BROWSER_AUDIT: ("exec", "playwright", "test"),
 }
 
 SAFE_DISPLAY: dict[BuildCommandType, str] = {
@@ -35,6 +42,8 @@ SAFE_DISPLAY: dict[BuildCommandType, str] = {
     BuildCommandType.LINT: "pnpm lint",
     BuildCommandType.TYPECHECK: "pnpm typecheck",
     BuildCommandType.BUILD: "pnpm build",
+    BuildCommandType.PLAYWRIGHT_INSTALL_CHROMIUM: "pnpm exec playwright install chromium",
+    BuildCommandType.BROWSER_AUDIT: "pnpm exec playwright test",
 }
 
 LOG_BASENAME: dict[BuildCommandType, str] = {
@@ -44,6 +53,8 @@ LOG_BASENAME: dict[BuildCommandType, str] = {
     BuildCommandType.LINT: "lint",
     BuildCommandType.TYPECHECK: "typecheck",
     BuildCommandType.BUILD: "build",
+    BuildCommandType.PLAYWRIGHT_INSTALL_CHROMIUM: "playwright-install",
+    BuildCommandType.BROWSER_AUDIT: "browser-audit",
 }
 
 

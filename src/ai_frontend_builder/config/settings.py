@@ -37,8 +37,21 @@ class Settings(BaseSettings):
     lint_timeout_seconds: int = Field(default=180, alias="AIFB_LINT_TIMEOUT_SECONDS")
     typecheck_timeout_seconds: int = Field(default=180, alias="AIFB_TYPECHECK_TIMEOUT_SECONDS")
     build_timeout_seconds: int = Field(default=600, alias="AIFB_BUILD_TIMEOUT_SECONDS")
+    playwright_install_timeout_seconds: int = Field(
+        default=600, alias="AIFB_PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS"
+    )
+    browser_audit_timeout_seconds: int = Field(
+        default=900, alias="AIFB_BROWSER_AUDIT_TIMEOUT_SECONDS"
+    )
+    preview_startup_timeout_seconds: int = Field(
+        default=60, alias="AIFB_PREVIEW_STARTUP_TIMEOUT_SECONDS"
+    )
+    max_phase5_repair_iterations: int = Field(
+        default=2, alias="AIFB_MAX_PHASE5_REPAIR_ITERATIONS"
+    )
 
     source_review_min_score: int = Field(default=80, alias="AIFB_SOURCE_REVIEW_MIN_SCORE")
+    final_quality_min_score: int = Field(default=80, alias="AIFB_FINAL_QUALITY_MIN_SCORE")
     max_repair_iterations: int = Field(default=2, alias="AIFB_MAX_REPAIR_ITERATIONS")
     command_output_summary_chars: int = Field(
         default=4000, alias="AIFB_COMMAND_OUTPUT_SUMMARY_CHARS"
@@ -54,6 +67,9 @@ class Settings(BaseSettings):
         "lint_timeout_seconds",
         "typecheck_timeout_seconds",
         "build_timeout_seconds",
+        "playwright_install_timeout_seconds",
+        "browser_audit_timeout_seconds",
+        "preview_startup_timeout_seconds",
     )
     @classmethod
     def _positive_timeout(cls, value: int) -> int:
@@ -63,18 +79,18 @@ class Settings(BaseSettings):
             raise ValueError("Timeouts must not exceed 3600 seconds.")
         return value
 
-    @field_validator("source_review_min_score")
+    @field_validator("source_review_min_score", "final_quality_min_score")
     @classmethod
     def _score_bounds(cls, value: int) -> int:
         if not 0 <= value <= 100:
-            raise ValueError("source_review_min_score must be between 0 and 100.")
+            raise ValueError("Quality scores must be between 0 and 100.")
         return value
 
-    @field_validator("max_repair_iterations")
+    @field_validator("max_repair_iterations", "max_phase5_repair_iterations")
     @classmethod
     def _repair_cap(cls, value: int) -> int:
         if value < 0 or value > 2:
-            raise ValueError("max_repair_iterations must be between 0 and 2.")
+            raise ValueError("Repair iterations must be between 0 and 2.")
         return value
 
     def resolve_workspace_root(self, override: Path | str | None = None) -> Path:
@@ -107,6 +123,8 @@ class Settings(BaseSettings):
             "lint": self.lint_timeout_seconds,
             "typecheck": self.typecheck_timeout_seconds,
             "build": self.build_timeout_seconds,
+            "playwright_install_chromium": self.playwright_install_timeout_seconds,
+            "browser_audit": self.browser_audit_timeout_seconds,
         }
         return mapping[command_type]
 

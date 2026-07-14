@@ -61,3 +61,11 @@ class RepairOwnershipError(AIFBError):
 
 class VerificationBlockedError(AIFBError):
     """Verification cannot proceed (missing tools, stale state, or policy)."""
+
+
+class PreviewServerError(AIFBError):
+    """Next.js preview server failed to start or respond."""
+
+
+class BrowserAuditError(AIFBError):
+    """Phase 5 browser audit failed or produced unusable reports."""

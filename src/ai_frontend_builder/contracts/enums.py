@@ -32,6 +32,8 @@ class WorkflowPhase(StrEnum):
     VALIDATION = "validation"
     CODE_REVIEW = "code_review"
     REPAIR = "repair"
+    BROWSER_AUDIT = "browser_audit"
+    FINAL_QUALITY_REVIEW = "final_quality_review"
     FINAL_REPORT = "final_report"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -52,7 +54,7 @@ class BuildCheckStatus(StrEnum):
 
 
 class BuildCommandType(StrEnum):
-    """Closed allowlist of Phase 4 commands. Agents never supply argv."""
+    """Closed allowlist of Phase 4/5 commands. Agents never supply argv."""
 
     INSTALL_LOCKFILE = "install_lockfile"
     INSTALL_DEPENDENCIES = "install_dependencies"
@@ -60,6 +62,8 @@ class BuildCommandType(StrEnum):
     LINT = "lint"
     TYPECHECK = "typecheck"
     BUILD = "build"
+    PLAYWRIGHT_INSTALL_CHROMIUM = "playwright_install_chromium"
+    BROWSER_AUDIT = "browser_audit"
 
 
 class BuildStage(StrEnum):
@@ -72,6 +76,9 @@ class BuildStage(StrEnum):
     BUILD = "build"
     SOURCE_REVIEW = "source_review"
     REPAIR = "repair"
+    PREVIEW = "preview"
+    BROWSER_AUDIT = "browser_audit"
+    FINAL_QUALITY_REVIEW = "final_quality_review"
     FINAL = "final"
 
 
@@ -84,6 +91,38 @@ class FileOwner(StrEnum):
 class ReviewKind(StrEnum):
     SPECIFICATION = "specification"
     SOURCE_CODE = "source_code"
+    FINAL_QUALITY = "final_quality"
+
+
+class AxeImpact(StrEnum):
+    CRITICAL = "critical"
+    SERIOUS = "serious"
+    MODERATE = "moderate"
+    MINOR = "minor"
+
+
+class ViewportName(StrEnum):
+    MOBILE = "mobile"
+    TABLET = "tablet"
+    DESKTOP = "desktop"
+
+
+class ThemeName(StrEnum):
+    LIGHT = "light"
+    DARK = "dark"
+
+
+class FindingSeverity(StrEnum):
+    """Phase 5 browser / skill finding severity."""
+
+    BLOCKING = "blocking"
+    CRITICAL = "critical"
+    SERIOUS = "serious"
+    HIGH = "high"
+    MODERATE = "moderate"
+    MINOR = "minor"
+    LOW = "low"
+    INFO = "info"
 
 
 class ProjectStatus(StrEnum):

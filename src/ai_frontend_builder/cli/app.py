@@ -23,6 +23,7 @@ from ai_frontend_builder.errors import (
 from ai_frontend_builder.filesystem.workspace import WorkspaceError, WorkspaceManager
 from ai_frontend_builder.memory.todo_plan import TodoPlanService
 from ai_frontend_builder.skills.loader import SkillLoader
+from ai_frontend_builder.verification.audit_pipeline import AuditService, Phase5FinalizeService
 from ai_frontend_builder.verification.pipeline import VerificationService
 
 console = Console()
@@ -428,6 +429,136 @@ def resume_cmd(
         console.print(f"[green]Resume completed:[/green] [bold]{result.project_id}[/bold]")
     else:
         err_console.print(f"[red]Resume failed:[/red] {result.message}")
+        raise typer.Exit(code=1)
+
+
+@app.command("audit")
+def audit_cmd(
+    project_id: str = typer.Argument(..., help="Existing project with successful Phase 4 build."),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+    mock_model: bool = typer.Option(
+        False,
+        "--mock-model",
+        help="Use scripted models for downstream quality review (audit itself is deterministic).",
+    ),
+    no_repair: bool = typer.Option(
+        True,
+        "--no-repair/--repair",
+        help="Audit never repairs by default; --repair is ignored for audit-only runs.",
+    ),
+    headed: bool = typer.Option(False, "--headed", help="Run Playwright in headed mode."),
+    keep_traces: bool = typer.Option(
+        False, "--keep-traces", help="Retain Playwright trace files."
+    ),
+    fake_playwright: bool = typer.Option(
+        False,
+        "--fake-playwright",
+        help="Use fake Playwright runner (tests/demo without Chromium).",
+    ),
+) -> None:
+    """Run Phase 5 browser audit (requires successful build). Always stops preview."""
+    _ = mock_model, no_repair  # audit CLI does not repair or delegate review
+    workspace = _workspace(output_dir)
+    service = AuditService(
+        workspace,
+        fake_playwright=fake_playwright,
+        headed=headed,
+        keep_traces=keep_traces,
+        allow_repair=False,
+    )
+    try:
+        result = service.audit(project_id)
+    except (AIFBError, WorkspaceError) as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    audit_label = (
+        "passed" if result.succeeded else "failed"
+    )
+    _print_status_panel(
+        agent=COORDINATOR_NAME,
+        phase="browser_audit",
+        todo_progress="n/a",
+        artifact_path=result.report_paths.get(
+            "browser_audit_report", "reports/browser-audit-report.json"
+        ),
+        build_status=audit_label,
+        repair_iteration=0,
+        output_path=str(workspace.path_generated_app(result.project_id)),
+        last_run_id=result.run_id,
+    )
+    if result.succeeded:
+        console.print(f"[green]Browser audit completed:[/green] {result.project_id}")
+    else:
+        err_console.print(f"[red]Browser audit failed:[/red] {result.message}")
+        raise typer.Exit(code=1)
+
+
+@app.command("finalize")
+def finalize_cmd(
+    project_id: str = typer.Argument(..., help="Existing project with successful Phase 4 build."),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+    mock_model: bool = typer.Option(
+        False,
+        "--mock-model",
+        help="Use scripted models for final quality review / repair delegation.",
+    ),
+    no_repair: bool = typer.Option(
+        False,
+        "--no-repair",
+        help="Skip Phase 5 repair loop after quality review.",
+    ),
+    headed: bool = typer.Option(False, "--headed", help="Run Playwright in headed mode."),
+    keep_traces: bool = typer.Option(
+        False, "--keep-traces", help="Retain Playwright trace files."
+    ),
+    fake_playwright: bool = typer.Option(
+        False,
+        "--fake-playwright",
+        help="Use fake Playwright runner (tests/demo without Chromium).",
+    ),
+) -> None:
+    """Phase 5 finalize: build check, audit, quality review, optional repair, delivery."""
+    settings = get_settings()
+    workspace = _workspace(output_dir)
+    service = Phase5FinalizeService(
+        workspace,
+        settings=settings,
+        mock_model=mock_model,
+        fake_playwright=fake_playwright,
+        headed=headed,
+        keep_traces=keep_traces,
+        allow_repair=not no_repair,
+    )
+    try:
+        result = service.finalize(project_id)
+    except (AIFBError, WorkspaceError) as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    build_label = "passed" if result.build and result.build.succeeded else "failed"
+    audit_label = (
+        "passed"
+        if result.browser_audit and result.browser_audit.succeeded
+        else "failed/not_run"
+    )
+    _print_status_panel(
+        agent=COORDINATOR_NAME,
+        phase="final_delivery" if result.success else "phase5_failed",
+        todo_progress="n/a",
+        artifact_path="reports/final-delivery-report.json",
+        build_status=f"{build_label}, audit={audit_label}",
+        repair_iteration=result.phase5_repair_iterations,
+        output_path=str(workspace.path_generated_app(result.project_id)),
+        last_run_id=result.run_id,
+    )
+    if result.success:
+        console.print(
+            f"[green]Phase 5 finalize completed:[/green] {result.project_id} "
+            f"(quality_approved={result.quality.approved if result.quality else False})"
+        )
+    else:
+        err_console.print(f"[red]Phase 5 finalize failed:[/red] {result.message}")
         raise typer.Exit(code=1)
 
 

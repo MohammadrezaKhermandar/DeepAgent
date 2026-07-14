@@ -180,6 +180,15 @@ class SafeCommandRunner:
             self._pnpm = resolve_pnpm()
         return self._pnpm
 
+    def _merged_env(self) -> dict[str, str]:
+        """Merge trusted extras onto the process environment before sanitizing."""
+        import os
+
+        merged = {str(k): str(v) for k, v in os.environ.items()}
+        if self._env_override:
+            merged.update({str(k): str(v) for k, v in self._env_override.items()})
+        return merged
+
     def build_argv(self, command_type: BuildCommandType) -> list[str]:
         if not isinstance(command_type, BuildCommandType):
             raise CommandSecurityError(
@@ -238,7 +247,7 @@ class SafeCommandRunner:
         stdout_path = self.resolve_log_path(basename, "stdout")
         stderr_path = self.resolve_log_path(basename, "stderr")
 
-        child_env = sanitize_environment(self._env_override)
+        child_env = sanitize_environment(self._merged_env())
         started = utc_now()
         t0 = time.perf_counter()
         timed_out = False

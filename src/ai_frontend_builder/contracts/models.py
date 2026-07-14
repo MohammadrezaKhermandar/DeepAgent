@@ -200,7 +200,7 @@ class GenerationPlan(StrictModel):
     package_manager: str = "pnpm"
     shell_layout: str = "top-nav"
     product_type: str = "marketing-website"
-    template_version: str = "4.1.0"
+    template_version: str = "5.0.0"
     routes: list[RouteGenerationPlan] = Field(default_factory=list)
     shared_components: list[str] = Field(default_factory=list)
     page_components: list[str] = Field(default_factory=list)
@@ -240,7 +240,7 @@ class GeneratedAppManifest(StrictModel):
     project_id: str
     framework: str = "next.js-app-router"
     shell_layout: str = "top-nav"
-    template_version: str = "4.1.0"
+    template_version: str = "5.0.0"
     files: list[GeneratedAppFile] = Field(default_factory=list)
     routes: list[GeneratedRoute] = Field(default_factory=list)
     components: list[GeneratedComponent] = Field(default_factory=list)
@@ -384,7 +384,7 @@ class DependencySecurityReport(StrictModel):
     declared_version: str | None = None
     resolved_version: str | None = None
     minimum_accepted_version: str = "15.5.18"
-    template_version: str = "4.1.0"
+    template_version: str = "5.0.0"
     audit_command_result: BuildCommandResult | None = None
     critical_count: int = 0
     high_count: int = 0
@@ -574,6 +574,8 @@ class FinalValidationReport(StrictModel):
     source_review_approved: bool = False
     repair_iterations_used: int = 0
     remaining_blocking_findings: int = 0
+    browser_audit_passed: bool | None = None
+    final_quality_approved: bool | None = None
     report_paths: dict[str, str] = Field(default_factory=dict)
     message: str = ""
     created_at: datetime = Field(default_factory=utc_now)
@@ -633,6 +635,289 @@ class FinalReport(StrictModel):
     review_blocking_remaining: int
     repair_iterations_used: int
     artifact_paths: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 — browser audit, skills, final quality / delivery
+# ---------------------------------------------------------------------------
+
+
+class SkillExecutionRecord(StrictModel):
+    skill_name: str
+    skill_version: str
+    skill_path: str
+    applied_checks: list[str] = Field(default_factory=list)
+    execution_result: str = "not_run"
+    report_path: str = ""
+    warning: str = ""
+
+
+class ScreenshotEntry(StrictModel):
+    route: str
+    route_slug: str
+    viewport: str
+    theme: str
+    relative_path: str
+    width: int = 0
+    height: int = 0
+    byte_size: int = 0
+    run_id: str = ""
+
+
+class ScreenshotManifest(StrictModel):
+    project_id: str
+    run_id: str = ""
+    expected_count: int = 0
+    screenshots: list[ScreenshotEntry] = Field(default_factory=list)
+    complete: bool = False
+    gallery_path: str = "reports/browser/gallery.html"
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self) -> None:
+        self.complete = (
+            self.expected_count > 0 and len(self.screenshots) >= self.expected_count
+        )
+
+
+class LayoutFinding(StrictModel):
+    id: str
+    route: str
+    viewport: str
+    theme: str
+    check: str
+    severity: str
+    message: str
+    blocking: bool = False
+    repairable: bool = False
+    suggested_repair: str = ""
+
+
+class VisualLayoutReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    findings: list[LayoutFinding] = Field(default_factory=list)
+    blocking_count: int = 0
+    routes_checked: list[str] = Field(default_factory=list)
+    passed: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self) -> None:
+        self.blocking_count = sum(1 for f in self.findings if f.blocking)
+        self.passed = self.blocking_count == 0
+
+
+class RuntimeIssue(StrictModel):
+    kind: str  # console_error | page_error | failed_request
+    route: str
+    theme: str = ""
+    message: str
+    url: str = ""
+    severity: str = "blocking"
+
+
+class RuntimeReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    console_errors: list[RuntimeIssue] = Field(default_factory=list)
+    page_errors: list[RuntimeIssue] = Field(default_factory=list)
+    failed_requests: list[RuntimeIssue] = Field(default_factory=list)
+    unexpected_error_count: int = 0
+    passed: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self) -> None:
+        self.unexpected_error_count = (
+            len(self.console_errors) + len(self.page_errors) + len(self.failed_requests)
+        )
+        self.passed = self.unexpected_error_count == 0
+
+
+class AccessibilityFinding(StrictModel):
+    rule_id: str
+    impact: str
+    description: str
+    help_url: str = ""
+    route: str
+    theme: str
+    nodes: list[str] = Field(default_factory=list)
+    failure_summary: str = ""
+    suggested_repair: str = ""
+    repair_ownership: str = "agent"
+    blocking: bool = False
+
+
+class AccessibilityReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    skill: SkillExecutionRecord | None = None
+    findings: list[AccessibilityFinding] = Field(default_factory=list)
+    critical_count: int = 0
+    serious_count: int = 0
+    moderate_count: int = 0
+    minor_count: int = 0
+    routes_checked: list[str] = Field(default_factory=list)
+    themes_checked: list[str] = Field(default_factory=list)
+    passed: bool = False
+    limitations_note: str = (
+        "Axe detects only automatically testable issues; this is not full WCAG compliance."
+    )
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self) -> None:
+        self.critical_count = sum(1 for f in self.findings if f.impact == "critical")
+        self.serious_count = sum(1 for f in self.findings if f.impact == "serious")
+        self.moderate_count = sum(1 for f in self.findings if f.impact == "moderate")
+        self.minor_count = sum(1 for f in self.findings if f.impact == "minor")
+        for finding in self.findings:
+            finding.blocking = finding.impact in {"critical", "serious"}
+        self.passed = self.critical_count == 0 and self.serious_count == 0
+
+
+class SEOFinding(StrictModel):
+    id: str
+    route: str
+    check: str
+    severity: str
+    message: str
+    blocking: bool = False
+    suggested_repair: str = ""
+    repair_ownership: str = "agent"
+
+
+class SEOReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    skill: SkillExecutionRecord | None = None
+    findings: list[SEOFinding] = Field(default_factory=list)
+    blocking_count: int = 0
+    routes_checked: list[str] = Field(default_factory=list)
+    canonical_status: str = "deferred"
+    production_base_url: str | None = None
+    passed: bool = False
+    limitations_note: str = (
+        "On-page SEO checks only; ranking is not guaranteed. "
+        "Canonical URLs are deferred when no production base URL is configured."
+    )
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self) -> None:
+        self.blocking_count = sum(1 for f in self.findings if f.blocking)
+        self.passed = self.blocking_count == 0
+
+
+class BrowserAuditReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    preview_base_url: str = ""
+    routes: list[str] = Field(default_factory=list)
+    chromium_installed: bool = False
+    playwright_result: BuildCommandResult | None = None
+    screenshot_manifest_path: str = "reports/browser/screenshot-manifest.json"
+    accessibility_report_path: str = "reports/browser/accessibility-report.json"
+    seo_report_path: str = "reports/browser/seo-report.json"
+    visual_layout_report_path: str = "reports/browser/visual-layout-report.json"
+    runtime_report_path: str = "reports/browser/runtime-report.json"
+    gallery_path: str = "reports/browser/gallery.html"
+    skill_records: list[SkillExecutionRecord] = Field(default_factory=list)
+    screenshot_count: int = 0
+    expected_screenshot_count: int = 0
+    layout_passed: bool = False
+    runtime_passed: bool = False
+    accessibility_passed: bool = False
+    seo_passed: bool = False
+    screenshots_complete: bool = False
+    preview_terminated: bool = False
+    succeeded: bool = False
+    blocking_reasons: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self) -> None:
+        reasons: list[str] = []
+        if not self.screenshots_complete:
+            reasons.append("screenshot_matrix_incomplete")
+        if not self.layout_passed:
+            reasons.append("layout_blocking_findings")
+        if not self.runtime_passed:
+            reasons.append("runtime_errors")
+        if not self.accessibility_passed:
+            reasons.append("axe_critical_or_serious")
+        if not self.seo_passed:
+            reasons.append("seo_blocking_findings")
+        if not self.preview_terminated:
+            reasons.append("preview_not_terminated")
+        self.blocking_reasons = reasons
+        self.succeeded = len(reasons) == 0
+
+
+class FinalQualityFinding(StrictModel):
+    id: str
+    severity: ReviewSeverity
+    category: str
+    message: str
+    evidence: str = ""
+    suggested_fix: str = ""
+    repairable: bool = False
+    resolved: bool = False
+
+
+class FinalQualityReviewReport(StrictModel):
+    project_id: str
+    review_kind: ReviewKind = ReviewKind.FINAL_QUALITY
+    findings: list[FinalQualityFinding] = Field(default_factory=list)
+    score: int = Field(default=0, ge=0, le=100)
+    approved: bool = False
+    runtime_correctness: str = ""
+    visual_consistency_evidence: str = ""
+    responsive_behavior: str = ""
+    rtl_correctness: str = ""
+    persian_content_quality: str = ""
+    accessibility_summary: str = ""
+    seo_summary: str = ""
+    design_system_consistency: str = ""
+    theme_consistency: str = ""
+    console_runtime_summary: str = ""
+    dependency_warning_summary: str = ""
+    delivery_readiness: str = ""
+    skill_evidence_received: bool = False
+    read_only: bool = True
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self, *, min_score: int = 80, audit_succeeded: bool = False) -> None:
+        blocking = sum(
+            1
+            for f in self.findings
+            if f.severity == ReviewSeverity.BLOCKING and not f.resolved
+        )
+        self.approved = (
+            audit_succeeded and blocking == 0 and self.score >= min_score and self.read_only
+        )
+
+
+class FinalDeliveryReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    approved: bool = False
+    product_name: str = ""
+    original_brief_excerpt: str = ""
+    generated_routes: list[str] = Field(default_factory=list)
+    agent_collaboration_summary: str = ""
+    design_system_summary: str = ""
+    build_passed: bool = False
+    dependency_audit_passed: bool = False
+    dependency_moderate_warning: str = ""
+    browser_audit_passed: bool = False
+    accessibility_passed: bool = False
+    seo_passed: bool = False
+    screenshot_count: int = 0
+    repair_iterations: int = 0
+    phase5_repair_iterations: int = 0
+    remaining_warnings: list[str] = Field(default_factory=list)
+    output_paths: dict[str, str] = Field(default_factory=dict)
+    local_run_instructions: str = ""
+    demo_instructions: str = ""
+    final_quality_approved: bool = False
+    message: str = ""
     created_at: datetime = Field(default_factory=utc_now)
 
 

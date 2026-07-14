@@ -72,6 +72,19 @@ KNOWN_EVENT_TYPES = frozenset(
         "final_validation_completed",
         "verification_completed",
         "verification_failed",
+        "skill_discovered",
+        "skill_loaded",
+        "skill_execution_started",
+        "skill_execution_completed",
+        "skill_execution_failed",
+        "preview_started",
+        "preview_stopped",
+        "browser_audit_started",
+        "browser_audit_completed",
+        "browser_audit_failed",
+        "final_quality_review_delegated",
+        "final_quality_review_completed",
+        "final_delivery_completed",
     }
 )
 

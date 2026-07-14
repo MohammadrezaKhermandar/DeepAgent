@@ -38,6 +38,8 @@ class FinalizationService:
         repair: RepairReport | None,
         product_name: str,
         skipped_verification: bool = False,
+        browser_audit_passed: bool | None = None,
+        final_quality_approved: bool | None = None,
     ) -> FinalValidationReport:
         pid = WorkspaceManager.normalize_project_id(project_id)
         logger = EventLogger(
@@ -63,6 +65,11 @@ class FinalizationService:
             "final_validation_report": "reports/final-validation-report.json",
             "static_validation": "reports/static-validation.json",
             "dependency_security_report": "reports/dependency-security-report.json",
+            "browser_audit_report": "reports/browser-audit-report.json",
+            "accessibility_report": "reports/browser/accessibility-report.json",
+            "seo_report": "reports/browser/seo-report.json",
+            "final_quality_review": "reports/final-quality-review.json",
+            "final_delivery_report": "reports/final-delivery-report.json",
         }
         message = (
             "Verification completed successfully."
@@ -82,6 +89,8 @@ class FinalizationService:
             source_review_approved=review_approved,
             repair_iterations_used=repair_iterations,
             remaining_blocking_findings=remaining_blocking,
+            browser_audit_passed=browser_audit_passed,
+            final_quality_approved=final_quality_approved,
             report_paths=report_paths,
             message=message,
             created_at=utc_now(),
@@ -175,6 +184,24 @@ class FinalizationService:
         memory.artifact_refs["dependency_security_report"] = (
             "reports/dependency-security-report.json"
         )
+        if self.workspace.exists(pid, "reports/browser-audit-report.json"):
+            memory.artifact_refs["browser_audit_report"] = (
+                "reports/browser-audit-report.json"
+            )
+        if self.workspace.exists(pid, "reports/browser/accessibility-report.json"):
+            memory.artifact_refs["accessibility_report"] = (
+                "reports/browser/accessibility-report.json"
+            )
+        if self.workspace.exists(pid, "reports/browser/seo-report.json"):
+            memory.artifact_refs["seo_report"] = "reports/browser/seo-report.json"
+        if self.workspace.exists(pid, "reports/final-quality-review.json"):
+            memory.artifact_refs["final_quality_review"] = (
+                "reports/final-quality-review.json"
+            )
+        if self.workspace.exists(pid, "reports/final-delivery-report.json"):
+            memory.artifact_refs["final_delivery_report"] = (
+                "reports/final-delivery-report.json"
+            )
         if "code-review" not in memory.completed_agents and review is not None:
             memory.completed_agents.append("code-review")
         self.memory_store.save(memory)

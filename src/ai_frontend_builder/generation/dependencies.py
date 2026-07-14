@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from ai_frontend_builder.contracts.models import DependencySpec
 
-# Template version 4.1.0: previous implicit baseline shipped next@15.2.4 (affected by
-# GHSA-26hh-7cqf-hhc6 / CVE-2026-45109 and related May 2026 advisories). This version
-# raises the floor to next@15.5.18 without migrating to Next.js 16.
-TEMPLATE_VERSION = "4.1.0"
+# Template version 5.0.0: Phase 5 adds protected Playwright + axe browser audit
+# tooling on top of the 4.1.0 Next.js security baseline (next@15.5.18).
+# 4.1.0 raised the floor from next@15.2.4 (GHSA-26hh-7cqf-hhc6 / CVE-2026-45109).
+TEMPLATE_VERSION = "5.0.0"
 
 # Minimum accepted Next.js version on the 15.x line (deterministic security policy).
 MIN_NEXT_VERSION = "15.5.18"
+
+# Exact Playwright / axe pins for Phase 5 browser audit (no latest/*).
+PLAYWRIGHT_TEST_VERSION = "1.61.1"
+AXE_PLAYWRIGHT_VERSION = "4.12.1"
 
 # Compatibility set documented in README / architecture.
 # Do not use "*" versions. Model must not invent alternate versions.
@@ -41,4 +45,6 @@ TEMPLATE_DEV_DEPENDENCIES: tuple[DependencySpec, ...] = (
     DependencySpec(name="@tailwindcss/postcss", version="4.0.14", dev=True),
     DependencySpec(name="eslint", version="9.22.0", dev=True),
     DependencySpec(name="eslint-config-next", version="15.5.18", dev=True),
+    DependencySpec(name="@playwright/test", version=PLAYWRIGHT_TEST_VERSION, dev=True),
+    DependencySpec(name="@axe-core/playwright", version=AXE_PLAYWRIGHT_VERSION, dev=True),
 )

@@ -1153,6 +1153,74 @@ def repair_frontend_developer_responses(
     return responses
 
 
+def final_quality_coordinator_responses() -> list[AIMessage]:
+    return [
+        ai_tool_call(
+            "task",
+            {
+                "description": (
+                    "Perform final quality review using browser audit evidence and "
+                    "write reports/final-quality-review.json."
+                ),
+                "subagent_type": "code-review",
+            },
+            "fq-coord-task",
+        ),
+        ai_text("Final quality review delegation complete."),
+    ]
+
+
+def final_quality_happy_responses(*, audit_succeeded: bool) -> list[AIMessage]:
+    score = 90 if audit_succeeded else 35
+    return [
+        ai_tool_call("read_build_report", {}, "fq-build"),
+        ai_tool_call("read_dependency_security_report", {}, "fq-sec"),
+        ai_tool_call("read_browser_audit_report", {}, "fq-browser"),
+        ai_tool_call("read_accessibility_report", {}, "fq-a11y"),
+        ai_tool_call("read_seo_report", {}, "fq-seo"),
+        ai_tool_call("read_screenshot_manifest", {}, "fq-shots"),
+        ai_tool_call("read_skill_instructions", {"skill_name": "accessibility"}, "fq-skill-a11y"),
+        ai_tool_call("read_skill_instructions", {"skill_name": "seo"}, "fq-skill-seo"),
+        ai_tool_call(
+            "read_review_spec",
+            {"relative_path": "specs/requirements.json"},
+            "fq-req",
+        ),
+        ai_tool_call("list_generated_files", {}, "fq-list"),
+        ai_tool_call(
+            "finalize_quality_review",
+            {
+                "score": score,
+                "summary": "Final quality review complete (mock).",
+                "runtime_correctness": "No blocking runtime errors in report evidence.",
+                "accessibility_summary": "Axe report reviewed; paths only for screenshots.",
+                "seo_summary": "On-page SEO checks reviewed from report.",
+                "delivery_readiness": "Ready for delivery." if audit_succeeded else "Blocked.",
+            },
+            "fq-finalize",
+        ),
+        ai_text("Final quality review finalized."),
+    ]
+
+
+def build_final_quality_scripted_models(
+    *,
+    project_id: str,
+    audit_succeeded: bool,
+) -> dict[str, ScriptedChatModel]:
+    _ = project_id
+    return {
+        "coordinator": ScriptedChatModel(
+            responses=final_quality_coordinator_responses(),
+            model_name="final-quality-coordinator-scripted",
+        ),
+        "code-review": ScriptedChatModel(
+            responses=final_quality_happy_responses(audit_succeeded=audit_succeeded),
+            model_name="code-review-final-quality-scripted",
+        ),
+    }
+
+
 def build_repair_scripted_models(
     *,
     project_id: str,
