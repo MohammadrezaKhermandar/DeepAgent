@@ -84,8 +84,9 @@ PHASE2_RESPONSIBILITY: dict[str, str] = {
         "write reports/frontend-readiness.json. Do NOT create Next.js files."
     ),
     "code-review": (
-        "Phase 2 only: review specification completeness and consistency; "
-        "write reports/review-report.json. Do NOT review application source code."
+        "Phase 2: review specification completeness; write reports/review-report.json. "
+        "Phase 4: review generated sources using BuildReport evidence; write "
+        "reports/source-review-report.json via finalize_source_review. Never modify source."
     ),
 }
 

@@ -28,6 +28,9 @@ PROTECTED_FILES = frozenset(
     }
 )
 
+# Created only by pnpm during Phase 4; never writable by agents.
+PNPM_LOCKFILE = "pnpm-lock.yaml"
+
 RELATIVE_PATH_RE = re.compile(r"^[A-Za-z0-9_./@\-\[\]]+$")
 
 
@@ -89,7 +92,8 @@ class GeneratedAppWriter:
         return candidate
 
     def is_protected(self, relative: str) -> bool:
-        return self.normalize(relative) in PROTECTED_FILES
+        rel = self.normalize(relative)
+        return rel in PROTECTED_FILES or rel == PNPM_LOCKFILE
 
     def write_text(
         self,
@@ -100,6 +104,10 @@ class GeneratedAppWriter:
         generated_by: str = "scaffolder",
     ) -> WrittenFileMeta:
         rel = self.normalize(relative)
+        if rel == PNPM_LOCKFILE and not allow_protected:
+            raise GeneratedAppWriterError(
+                "pnpm-lock.yaml may only be created by pnpm, not by agent tools."
+            )
         if self.is_protected(rel) and not allow_protected:
             raise GeneratedAppWriterError(
                 f"Protected file cannot be overwritten by agent tools: {rel}"

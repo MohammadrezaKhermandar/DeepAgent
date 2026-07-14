@@ -16,12 +16,14 @@ from ai_frontend_builder.contracts.models import TodoPlan
 from ai_frontend_builder.coordinator.service import CoordinatorService, abbreviate_id
 from ai_frontend_builder.errors import (
     AIFBError,
+    PnpmNotFoundError,
     ResumeFailureError,
     UnsupportedModelConfigError,
 )
 from ai_frontend_builder.filesystem.workspace import WorkspaceError, WorkspaceManager
 from ai_frontend_builder.memory.todo_plan import TodoPlanService
 from ai_frontend_builder.skills.loader import SkillLoader
+from ai_frontend_builder.verification.pipeline import VerificationService
 
 console = Console()
 err_console = Console(stderr=True)
@@ -95,6 +97,19 @@ def _read_brief(brief_file: Path | None, interactive: bool) -> str:
     return brief
 
 
+def _build_status_from_snapshot(snap) -> str:
+    parts = []
+    if snap.install_status:
+        parts.append(f"install={snap.install_status}")
+    if snap.lint_status:
+        parts.append(f"lint={snap.lint_status}")
+    if snap.typecheck_status:
+        parts.append(f"typecheck={snap.typecheck_status}")
+    if snap.build_status:
+        parts.append(f"build={snap.build_status}")
+    return ", ".join(parts) if parts else "not_run"
+
+
 @app.command("build")
 def build_cmd(
     brief_file: Path | None = typer.Option(
@@ -132,9 +147,26 @@ def build_cmd(
         "--skip-generation",
         help="Stop after Phase 2 specs (do not generate Next.js sources).",
     ),
+    skip_verification: bool = typer.Option(
+        False,
+        "--skip-verification",
+        help="Stop after Phase 3 generation (do not run pnpm/build/review).",
+    ),
+    no_repair: bool = typer.Option(
+        False,
+        "--no-repair",
+        help="Fail instead of repairing agent-owned sources after review.",
+    ),
+    max_repair_iterations: int = typer.Option(
+        2,
+        "--max-repair-iterations",
+        min=0,
+        max=2,
+        help="Maximum repair iterations (0–2).",
+    ),
     verbose: bool = typer.Option(False, "--verbose", help="Print extra diagnostics."),
 ) -> None:
-    """Create a project, run Phase 2 orchestration, then Phase 3 generation."""
+    """Create a project and run through Phase 4 verification by default."""
     settings = get_settings()
     brief = _read_brief(brief_file, interactive=brief_file is None)
     workspace = _workspace(output_dir)
@@ -157,6 +189,9 @@ def build_cmd(
         model_name=model,
         include_generation=not skip_generation,
         regenerate=regenerate,
+        include_verification=not skip_generation and not skip_verification,
+        allow_repair=not no_repair,
+        max_repair_iterations=max_repair_iterations,
     )
     try:
         result = service.build(
@@ -167,6 +202,9 @@ def build_cmd(
     except UnsupportedModelConfigError as exc:
         err_console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2) from exc
+    except PnpmNotFoundError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
     except (AIFBError, WorkspaceError) as exc:
         err_console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
@@ -176,13 +214,16 @@ def build_cmd(
     artifact = "specs/* + reports/* + memory/*"
     if result.generated_app_path:
         artifact += " + generated-app/"
+    build_label = "skipped" if skip_verification else (
+        "passed" if result.verification_passed else "failed/not_run"
+    )
     _print_status_panel(
         agent=COORDINATOR_NAME,
         phase=str(plan.current_phase),
         todo_progress=f"{done}/{total}",
         artifact_path=artifact,
-        build_status="not_run (Phase 4)",
-        repair_iteration=0,
+        build_status=build_label,
+        repair_iteration=result.repair_iterations,
         output_path=result.generated_app_path or result.workspace,
         thread_id=result.thread_id,
         last_run_id=result.run_id,
@@ -191,7 +232,7 @@ def build_cmd(
         console.print(
             f"[green]Run completed:[/green] [bold]{result.project_id}[/bold]"
             f" (mock={result.mock_model}, real_graph={result.used_real_graph}, "
-            f"generation={result.generation_passed})"
+            f"generation={result.generation_passed}, verification={result.verification_passed})"
         )
     else:
         err_console.print(
@@ -217,7 +258,7 @@ def generate_cmd(
         help="Regenerate agent-owned product files.",
     ),
 ) -> None:
-    """Generate generated-app/ from validated Phase 2 artifacts (no upstream re-analysis)."""
+    """Generate generated-app/ from validated Phase 2 artifacts (no Node commands)."""
     settings = get_settings()
     workspace = _workspace(output_dir)
     service = CoordinatorService(
@@ -227,6 +268,7 @@ def generate_cmd(
         model_name=model,
         include_generation=True,
         regenerate=regenerate,
+        include_verification=False,
     )
     try:
         result = service.generate(project_id, regenerate=regenerate)
@@ -239,7 +281,7 @@ def generate_cmd(
         phase="frontend_development",
         todo_progress="n/a",
         artifact_path=result.generated_app_path or "generated-app/",
-        build_status="not_run (Phase 4)",
+        build_status="not_run (generate only)",
         repair_iteration=0,
         output_path=result.generated_app_path or result.workspace,
         thread_id=result.thread_id,
@@ -252,6 +294,75 @@ def generate_cmd(
         )
     else:
         err_console.print(f"[red]Generation failed:[/red] {result.message}")
+        raise typer.Exit(code=1)
+
+
+@app.command("verify")
+def verify_cmd(
+    project_id: str = typer.Argument(..., help="Existing project with generated-app/."),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+    model: str | None = typer.Option(None, "--model"),
+    mock_model: bool = typer.Option(
+        False,
+        "--mock-model",
+        help="Use scripted models for source review / repair delegation.",
+    ),
+    no_repair: bool = typer.Option(
+        False,
+        "--no-repair",
+        help="Report failure instead of repairing sources.",
+    ),
+    max_repair_iterations: int = typer.Option(
+        2,
+        "--max-repair-iterations",
+        min=0,
+        max=2,
+        help="Maximum repair iterations (0–2).",
+    ),
+    skip_verification: bool = typer.Option(
+        False,
+        "--skip-verification",
+        help="Do not claim completion; records skipped verification.",
+    ),
+) -> None:
+    """Validate an existing generated app: install, lint, typecheck, build, review, repair."""
+    settings = get_settings()
+    workspace = _workspace(output_dir)
+    service = VerificationService(
+        workspace,
+        settings=settings,
+        mock_model=mock_model,
+        allow_repair=not no_repair,
+        max_repair_iterations=max_repair_iterations,
+    )
+    _ = model  # reserved for real OpenAI source-review wiring
+    try:
+        result = service.verify(
+            project_id,
+            skip_verification=skip_verification,
+        )
+    except (AIFBError, WorkspaceError) as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    build_label = "skipped" if result.skipped_verification else (
+        "passed" if result.build and result.build.succeeded else "failed"
+    )
+    repair_iters = result.repair.iterations_used if result.repair else 0
+    _print_status_panel(
+        agent=COORDINATOR_NAME,
+        phase="validation" if not result.success else "completed",
+        todo_progress="n/a",
+        artifact_path="reports/build-report.json",
+        build_status=build_label,
+        repair_iteration=repair_iters,
+        output_path=str(workspace.path_generated_app(result.project_id)),
+        last_run_id=result.run_id,
+    )
+    if result.success:
+        console.print(f"[green]Verification completed:[/green] {result.project_id}")
+    else:
+        err_console.print(f"[red]Verification failed:[/red] {result.message}")
         raise typer.Exit(code=1)
 
 
@@ -270,8 +381,15 @@ def resume_cmd(
         "--regenerate",
         help="Regenerate agent-owned product files during resume.",
     ),
+    skip_verification: bool = typer.Option(
+        False,
+        "--skip-verification",
+        help="Resume generation only; skip Phase 4.",
+    ),
+    no_repair: bool = typer.Option(False, "--no-repair"),
+    max_repair_iterations: int = typer.Option(2, "--max-repair-iterations", min=0, max=2),
 ) -> None:
-    """Resume an existing project using the same thread ID and checkpoints."""
+    """Resume from failed build/repair using persisted evidence (not todo status alone)."""
     settings = get_settings()
     workspace = _workspace(output_dir)
     service = CoordinatorService(
@@ -281,6 +399,9 @@ def resume_cmd(
         model_name=model,
         include_generation=True,
         regenerate=regenerate,
+        include_verification=not skip_verification,
+        allow_repair=not no_repair,
+        max_repair_iterations=max_repair_iterations,
     )
     try:
         result = service.resume(project_id)
@@ -295,8 +416,10 @@ def resume_cmd(
         phase=str(plan.current_phase),
         todo_progress=f"{done}/{total}",
         artifact_path=result.generated_app_path or "specs/* + reports/*",
-        build_status="not_run (Phase 4)",
-        repair_iteration=0,
+        build_status=(
+            "passed" if result.verification_passed else "failed/not_run"
+        ),
+        repair_iteration=result.repair_iterations,
         output_path=result.generated_app_path or result.workspace,
         thread_id=result.thread_id,
         last_run_id=result.run_id,
@@ -313,9 +436,9 @@ def status_cmd(
     project_id: str = typer.Argument(..., help="Project id under the workspace root."),
     output_dir: Path | None = typer.Option(None, "--output-dir"),
 ) -> None:
-    """Show phase, todo progress, and artifact validation (no LLM call)."""
+    """Show phase, validation, build, review, and repair status (no model or Node)."""
     workspace = _workspace(output_dir)
-    service = CoordinatorService(workspace, mock_model=True)
+    service = CoordinatorService(workspace, mock_model=True, include_verification=False)
     try:
         snap = service.status(project_id)
     except (AIFBError, WorkspaceError, FileNotFoundError, OSError) as exc:
@@ -328,8 +451,8 @@ def status_cmd(
         phase=snap.current_phase,
         todo_progress=f"{snap.todo_done}/{snap.todo_total}",
         artifact_path=", ".join(present) if present else "(none valid)",
-        build_status="not_run",
-        repair_iteration=0,
+        build_status=_build_status_from_snapshot(snap),
+        repair_iteration=snap.repair_iteration,
         output_path=snap.workspace,
         thread_id=snap.thread_id,
         last_run_id=snap.last_run_id,
@@ -375,6 +498,26 @@ def status_cmd(
     gen.add_row("Blocking findings", str(snap.blocking_findings))
     gen.add_row("generated-app", snap.generated_app_path or "(none)")
     console.print(gen)
+
+    ver = Table(title="Verification (Phase 4)")
+    ver.add_column("Field")
+    ver.add_column("Value")
+    ver.add_row("Install", snap.install_status or "not_run")
+    ver.add_row("Lint", snap.lint_status or "not_run")
+    ver.add_row("Typecheck", snap.typecheck_status or "not_run")
+    ver.add_row("Build", snap.build_status or "not_run")
+    ver.add_row("Source review", snap.source_review_status or "not_run")
+    ver.add_row("Repair iteration", str(snap.repair_iteration))
+    ver.add_row("Remaining blockers", str(snap.remaining_blockers))
+    ver.add_row(
+        "Final approval",
+        "approved"
+        if snap.final_approved
+        else ("rejected" if snap.final_approved is False else "n/a"),
+    )
+    ver.add_row("Build report", snap.build_report_path or "(none)")
+    ver.add_row("Source review report", snap.source_review_report_path or "(none)")
+    console.print(ver)
 
 
 def _current_agent_from_workspace(workspace: WorkspaceManager, project_id: str) -> str:

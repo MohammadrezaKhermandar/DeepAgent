@@ -976,3 +976,225 @@ def build_generation_scripted_models(
             model_name="frontend-developer-generation-scripted",
         ),
     }
+
+
+def source_review_coordinator_responses() -> list[AIMessage]:
+    return [
+        ai_tool_call(
+            "task",
+            {
+                "description": (
+                    "Review generated Next.js sources using BuildReport evidence and "
+                    "write reports/source-review-report.json."
+                ),
+                "subagent_type": "code-review",
+            },
+            "sr-coord-task",
+        ),
+        ai_text("Source review delegation complete."),
+    ]
+
+
+def source_review_happy_responses(*, build_succeeded: bool) -> list[AIMessage]:
+    score = 92 if build_succeeded else 40
+    return [
+        ai_tool_call("read_build_report", {}, "sr-build"),
+        ai_tool_call("read_generated_manifest", {}, "sr-manifest"),
+        ai_tool_call(
+            "read_review_spec",
+            {"relative_path": "specs/requirements.json"},
+            "sr-req",
+        ),
+        ai_tool_call("list_generated_files", {}, "sr-list"),
+        ai_tool_call(
+            "finalize_source_review",
+            {"score": score, "summary": "Source review complete (mock)."},
+            "sr-finalize",
+        ),
+        ai_text("Source code review finalized."),
+    ]
+
+
+def source_review_with_blocking_finding_responses(
+    *,
+    finding_id: str = "src-blocking-1",
+    relative_path: str = "src/components/sections/herosection.tsx",
+) -> list[AIMessage]:
+    return [
+        ai_tool_call("read_build_report", {}, "sr-b-build"),
+        ai_tool_call("read_generated_manifest", {}, "sr-b-manifest"),
+        ai_tool_call(
+            "record_source_finding",
+            {
+                "id": finding_id,
+                "severity": "blocking",
+                "category": "typescript_safety",
+                "relative_path": relative_path,
+                "message": "Agent-owned source references an undefined identifier.",
+                "evidence": relative_path,
+                "suggested_fix": "Remove the invalid identifier.",
+                "file_owner": "agent",
+                "repairable": True,
+            },
+            "sr-b-finding",
+        ),
+        ai_tool_call(
+            "finalize_source_review",
+            {"score": 55, "summary": "Blocking finding recorded."},
+            "sr-b-finalize",
+        ),
+        ai_text("Source review recorded a blocking finding."),
+    ]
+
+
+def build_source_review_scripted_models(
+    *,
+    project_id: str,
+    build_succeeded: bool,
+    with_blocking_finding: bool = False,
+) -> dict[str, ScriptedChatModel]:
+    _ = project_id
+    review_responses = (
+        source_review_with_blocking_finding_responses()
+        if with_blocking_finding
+        else source_review_happy_responses(build_succeeded=build_succeeded)
+    )
+    return {
+        "coordinator": ScriptedChatModel(
+            responses=source_review_coordinator_responses(),
+            model_name="source-review-coordinator-scripted",
+        ),
+        "code-review": ScriptedChatModel(
+            responses=review_responses,
+            model_name="code-review-source-scripted",
+        ),
+    }
+
+
+def repair_coordinator_responses() -> list[AIMessage]:
+    return [
+        ai_tool_call(
+            "task",
+            {
+                "description": "Repair selected agent-owned source findings.",
+                "subagent_type": "frontend-developer",
+            },
+            "repair-coord-task",
+        ),
+        ai_text("Repair delegation complete."),
+    ]
+
+
+def repair_frontend_developer_responses(
+    *,
+    findings: list[Any],
+    iteration: int,
+    file_hashes: dict[str, str] | None = None,
+    file_contents: dict[str, str] | None = None,
+) -> list[AIMessage]:
+    """Scripted repair: read finding, read source, replace with fixed content."""
+    from ai_frontend_builder.generation.product_sources import COMPONENT_SOURCES
+
+    hashes = file_hashes or {}
+    contents = file_contents or {}
+    responses: list[AIMessage] = [
+        ai_tool_call("list_repairable_files", {}, f"repair-list-{iteration}"),
+    ]
+    for finding in findings:
+        finding_id = getattr(finding, "id", None) or finding["id"]
+        relative_path = getattr(finding, "relative_path", None) or finding["relative_path"]
+        responses.append(
+            ai_tool_call(
+                "read_repair_finding",
+                {"finding_id": finding_id},
+                f"repair-find-{finding_id}",
+            )
+        )
+        responses.append(
+            ai_tool_call(
+                "read_agent_owned_source",
+                {"relative_path": relative_path},
+                f"repair-read-{finding_id}",
+            )
+        )
+        content = contents.get(relative_path)
+        if content is None:
+            content = COMPONENT_SOURCES.get(
+                "Hero", "// repaired\nexport function Hero(){return null}\n"
+            )
+            name = relative_path.rsplit("/", 1)[-1].replace(".tsx", "").replace("-section", "")
+            for key in COMPONENT_SOURCES:
+                compact = name.replace("-", "").lower()
+                if key.lower() in compact or compact in key.lower():
+                    content = COMPONENT_SOURCES[key]
+                    break
+            content = content if content.endswith("\n") else content + "\n"
+        expected = hashes.get(relative_path, "")
+        responses.append(
+            ai_tool_call(
+                "replace_agent_owned_source",
+                {
+                    "relative_path": relative_path,
+                    "content": content,
+                    "expected_sha256": expected,
+                    "finding_id": finding_id,
+                },
+                f"repair-replace-{finding_id}",
+            )
+        )
+    responses.append(
+        ai_tool_call(
+            "finalize_repair_iteration",
+            {"summary": f"Repair iteration {iteration} complete."},
+            f"repair-finalize-{iteration}",
+        )
+    )
+    responses.append(ai_text(f"Repair iteration {iteration} finished."))
+    return responses
+
+
+def build_repair_scripted_models(
+    *,
+    project_id: str,
+    findings: list[Any],
+    iteration: int,
+    workspace: Any | None = None,
+) -> dict[str, ScriptedChatModel]:
+    import hashlib
+
+    file_hashes: dict[str, str] = {}
+    file_contents: dict[str, str] = {}
+    if workspace is not None:
+        from ai_frontend_builder.generation.product_sources import COMPONENT_SOURCES
+        from ai_frontend_builder.generation.writer import GeneratedAppWriter
+
+        writer = GeneratedAppWriter(workspace, project_id)
+        for finding in findings:
+            relative_path = getattr(finding, "relative_path", None) or finding["relative_path"]
+            current = ""
+            if writer.exists(relative_path):
+                current = writer.read_text(relative_path)
+                file_hashes[relative_path] = hashlib.sha256(
+                    current.encode("utf-8")
+                ).hexdigest()
+            base = current or COMPONENT_SOURCES.get(
+                "Hero", "export function Hero(){return null}\n"
+            )
+            fixed = base.rstrip() + "\n/* repaired */\n"
+            file_contents[relative_path] = fixed
+
+    return {
+        "coordinator": ScriptedChatModel(
+            responses=repair_coordinator_responses(),
+            model_name="repair-coordinator-scripted",
+        ),
+        "frontend-developer": ScriptedChatModel(
+            responses=repair_frontend_developer_responses(
+                findings=findings,
+                iteration=iteration,
+                file_hashes=file_hashes,
+                file_contents=file_contents,
+            ),
+            model_name="frontend-developer-repair-scripted",
+        ),
+    }

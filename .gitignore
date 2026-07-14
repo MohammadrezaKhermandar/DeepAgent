@@ -19,8 +19,12 @@ build/
 .coverage
 htmlcov/
 
-# Project workspaces (generated)
+# Project workspaces (generated runtime output)
 workspace/
+workspace/*/generated-app/node_modules/
+workspace/*/generated-app/.next/
+workspace/*/memory/checkpoints.sqlite3
+workspace/*/reports/build-logs/
 
 # IDE
 .idea/
@@ -31,3 +35,5 @@ workspace/
 # Node (if generated apps appear under repo root accidentally)
 node_modules/
 .next/
+pnpm-lock.yaml
+*.tsbuildinfo

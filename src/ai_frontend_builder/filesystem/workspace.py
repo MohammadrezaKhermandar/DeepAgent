@@ -128,6 +128,18 @@ class WorkspaceManager:
     def path_build_report(self, project_id: str) -> Path:
         return self.resolve_path(project_id, "reports/build-report.json")
 
+    def path_source_review_report(self, project_id: str) -> Path:
+        return self.resolve_path(project_id, "reports/source-review-report.json")
+
+    def path_repair_report(self, project_id: str) -> Path:
+        return self.resolve_path(project_id, "reports/repair-report.json")
+
+    def path_final_validation_report(self, project_id: str) -> Path:
+        return self.resolve_path(project_id, "reports/final-validation-report.json")
+
+    def path_build_logs(self, project_id: str) -> Path:
+        return self.resolve_path(project_id, "reports/build-logs")
+
     def path_review_report(self, project_id: str) -> Path:
         return self.resolve_path(project_id, "reports/review-report.json")
 
@@ -186,6 +198,9 @@ class WorkspaceManager:
             "frontend_readiness": "reports/frontend-readiness.json",
             "build_report": "reports/build-report.json",
             "review_report": "reports/review-report.json",
+            "source_review_report": "reports/source-review-report.json",
+            "repair_report": "reports/repair-report.json",
+            "final_validation_report": "reports/final-validation-report.json",
             "final_report": "reports/final-report.md",
             "checkpoints": "memory/checkpoints.sqlite3",
         }

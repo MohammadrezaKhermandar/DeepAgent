@@ -186,6 +186,8 @@ def test_scaffolder_package_json_rules(tmp_path: Path) -> None:
     assert "preinstall" not in pkg.get("scripts", {})
     assert "postinstall" not in pkg.get("scripts", {})
     assert "*" not in json.dumps(pkg["dependencies"])
+    assert pkg["dependencies"]["next"] == "15.5.18"
+    assert pkg["aifb"]["templateVersion"] == "4.1.0"
     for script in ("dev", "build", "start", "lint", "typecheck"):
         assert script in pkg["scripts"]
     layout = writer.read_text("src/app/layout.tsx")

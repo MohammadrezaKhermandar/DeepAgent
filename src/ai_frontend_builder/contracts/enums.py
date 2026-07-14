@@ -51,6 +51,41 @@ class BuildCheckStatus(StrEnum):
     NOT_RUN = "not_run"
 
 
+class BuildCommandType(StrEnum):
+    """Closed allowlist of Phase 4 commands. Agents never supply argv."""
+
+    INSTALL_LOCKFILE = "install_lockfile"
+    INSTALL_DEPENDENCIES = "install_dependencies"
+    SECURITY_AUDIT = "security_audit"
+    LINT = "lint"
+    TYPECHECK = "typecheck"
+    BUILD = "build"
+
+
+class BuildStage(StrEnum):
+    PREFLIGHT = "preflight"
+    LOCKFILE = "lockfile"
+    INSTALL = "install"
+    SECURITY_AUDIT = "security_audit"
+    LINT = "lint"
+    TYPECHECK = "typecheck"
+    BUILD = "build"
+    SOURCE_REVIEW = "source_review"
+    REPAIR = "repair"
+    FINAL = "final"
+
+
+class FileOwner(StrEnum):
+    PROTECTED = "protected"
+    AGENT = "agent"
+    TEMPLATE = "template"
+
+
+class ReviewKind(StrEnum):
+    SPECIFICATION = "specification"
+    SOURCE_CODE = "source_code"
+
+
 class ProjectStatus(StrEnum):
     CREATED = "created"
     RUNNING = "running"

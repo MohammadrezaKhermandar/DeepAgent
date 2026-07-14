@@ -4,10 +4,19 @@ from __future__ import annotations
 
 from ai_frontend_builder.contracts.models import DependencySpec
 
+# Template version 4.1.0: previous implicit baseline shipped next@15.2.4 (affected by
+# GHSA-26hh-7cqf-hhc6 / CVE-2026-45109 and related May 2026 advisories). This version
+# raises the floor to next@15.5.18 without migrating to Next.js 16.
+TEMPLATE_VERSION = "4.1.0"
+
+# Minimum accepted Next.js version on the 15.x line (deterministic security policy).
+MIN_NEXT_VERSION = "15.5.18"
+
 # Compatibility set documented in README / architecture.
 # Do not use "*" versions. Model must not invent alternate versions.
+# Official next@15.5.18 peers: react/react-dom ^18.2.0 || ^19.0.0; engines Node >=18.18.
 TEMPLATE_DEPENDENCIES: tuple[DependencySpec, ...] = (
-    DependencySpec(name="next", version="15.2.4"),
+    DependencySpec(name="next", version="15.5.18"),
     DependencySpec(name="react", version="19.0.0"),
     DependencySpec(name="react-dom", version="19.0.0"),
     DependencySpec(name="next-themes", version="0.4.6"),
@@ -31,5 +40,5 @@ TEMPLATE_DEV_DEPENDENCIES: tuple[DependencySpec, ...] = (
     DependencySpec(name="tailwindcss", version="4.0.14", dev=True),
     DependencySpec(name="@tailwindcss/postcss", version="4.0.14", dev=True),
     DependencySpec(name="eslint", version="9.22.0", dev=True),
-    DependencySpec(name="eslint-config-next", version="15.2.4", dev=True),
+    DependencySpec(name="eslint-config-next", version="15.5.18", dev=True),
 )

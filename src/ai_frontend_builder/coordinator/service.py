@@ -89,6 +89,8 @@ class RunResult:
     generated_app_path: str | None = None
     routes_count: int = 0
     files_count: int = 0
+    verification_passed: bool | None = None
+    repair_iterations: int = 0
 
 
 @dataclass
@@ -111,6 +113,16 @@ class StatusSnapshot:
     static_validation_passed: bool | None = None
     blocking_findings: int = 0
     generated_app_path: str | None = None
+    install_status: str | None = None
+    lint_status: str | None = None
+    typecheck_status: str | None = None
+    build_status: str | None = None
+    source_review_status: str | None = None
+    repair_iteration: int = 0
+    remaining_blockers: int = 0
+    final_approved: bool | None = None
+    build_report_path: str | None = None
+    source_review_report_path: str | None = None
 
 
 def _ensure_harness_profile() -> None:
@@ -164,6 +176,9 @@ class CoordinatorService:
         mock_scenario: str = "happy",
         include_generation: bool = True,
         regenerate: bool = False,
+        include_verification: bool = False,
+        allow_repair: bool = True,
+        max_repair_iterations: int | None = None,
     ) -> None:
         self.workspace = workspace
         self.settings = settings or get_settings()
@@ -172,6 +187,9 @@ class CoordinatorService:
         self.mock_scenario = mock_scenario
         self.include_generation = include_generation
         self.regenerate = regenerate
+        self.include_verification = include_verification
+        self.allow_repair = allow_repair
+        self.max_repair_iterations = max_repair_iterations
         self.plans = TodoPlanService(workspace)
         self.memory_store = ProjectMemoryStore(workspace)
 
@@ -262,6 +280,36 @@ class CoordinatorService:
         ) and self.workspace.exists(pid, "reports/frontend-readiness.json")
 
         if phase2_complete and self.include_generation:
+            # Prefer verification resume when generated-app already statically validated.
+            if (
+                self.include_verification
+                and self.workspace.exists(pid, "reports/static-validation.json")
+                and self.workspace.exists(pid, "reports/generated-app-manifest.json")
+            ):
+                try:
+                    from ai_frontend_builder.contracts.models import StaticValidationReport
+
+                    static = StaticValidationReport.model_validate(
+                        self.workspace.read_json(pid, "reports/static-validation.json")
+                    )
+                    if static.passed and not self.regenerate:
+                        result = RunResult(
+                            project_id=pid,
+                            run_id=run_id,
+                            thread_id=thread_id,
+                            success=True,
+                            workspace=str(root),
+                            message="Phase 3 complete; resuming verification.",
+                            completed_agents=list(memory.completed_agents),
+                            failed_agents=list(memory.failed_agents),
+                            used_real_graph=True,
+                            mock_model=self.mock_model,
+                            generation_passed=True,
+                            generated_app_path=str(self.workspace.path_generated_app(pid)),
+                        )
+                        return self._maybe_verify(result)
+                except Exception:  # noqa: BLE001
+                    pass
             result = RunResult(
                 project_id=pid,
                 run_id=run_id,
@@ -351,11 +399,90 @@ class CoordinatorService:
             result.message = (
                 f"Static validation failed with {gen_result.blocking_findings} blocking finding(s)."
             )
+            return result
+
+        result.message = (
+            (result.message + " ") if result.message else ""
+        ) + "Phase 3 generation complete."
+        return self._maybe_verify(result)
+
+    def _maybe_verify(self, result: RunResult) -> RunResult:
+        if not self.include_verification or not result.success:
+            return result
+        from ai_frontend_builder.verification.pipeline import VerificationService
+
+        verify = VerificationService(
+            self.workspace,
+            settings=self.settings,
+            mock_model=self.mock_model,
+            allow_repair=self.allow_repair,
+            max_repair_iterations=self.max_repair_iterations,
+        )
+        try:
+            v_result = verify.verify(
+                result.project_id,
+                thread_id=result.thread_id,
+                run_id=result.run_id,
+                resume=True,
+            )
+        except Exception as exc:
+            result.success = False
+            result.message = f"Verification failed: {exc}"
+            result.verification_passed = False
+            return result
+
+        result.verification_passed = v_result.success
+        if v_result.repair:
+            result.repair_iterations = v_result.repair.iterations_used
+        if not v_result.success:
+            result.success = False
+            result.message = v_result.message
         else:
             result.message = (
                 (result.message + " ") if result.message else ""
-            ) + "Phase 3 generation complete."
+            ) + "Phase 4 verification complete."
         return result
+
+    def verify(self, project_id: str, *, resume: bool = True) -> RunResult:
+        """Run Phase 4 verification for an existing generated app."""
+        from ai_frontend_builder.verification.pipeline import VerificationService
+
+        pid = WorkspaceManager.normalize_project_id(project_id)
+        memory = self.memory_store.load(pid)
+        if not memory.thread_id:
+            raise ResumeFailureError(
+                f"Project {pid} has no thread_id; refusing to create an unrelated thread."
+            )
+        run_id = new_run_id()
+        verify = VerificationService(
+            self.workspace,
+            settings=self.settings,
+            mock_model=self.mock_model,
+            allow_repair=self.allow_repair,
+            max_repair_iterations=self.max_repair_iterations,
+        )
+        v_result = verify.verify(
+            pid,
+            thread_id=memory.thread_id,
+            run_id=run_id,
+            resume=resume,
+        )
+        return RunResult(
+            project_id=pid,
+            run_id=run_id,
+            thread_id=memory.thread_id,
+            success=v_result.success,
+            workspace=str(self.workspace.project_root(pid)),
+            message=v_result.message,
+            used_real_graph=True,
+            mock_model=self.mock_model,
+            generation_passed=True,
+            generated_app_path=str(self.workspace.path_generated_app(pid)),
+            verification_passed=v_result.success,
+            repair_iterations=(
+                v_result.repair.iterations_used if v_result.repair else 0
+            ),
+        )
 
     def status(self, project_id: str) -> StatusSnapshot:
         """Return project status without invoking any model."""
@@ -411,6 +538,72 @@ class CoordinatorService:
             if generation_state == "not_started":
                 generation_state = "partial"
 
+        install_status = lint_status = typecheck_status = build_status = None
+        source_review_status = None
+        repair_iteration = 0
+        remaining_blockers = 0
+        final_approved: bool | None = None
+        build_report_path = None
+        source_review_report_path = None
+
+        if self.workspace.exists(pid, "reports/build-report.json"):
+            try:
+                from ai_frontend_builder.contracts.models import BuildReport
+
+                build = BuildReport.model_validate(
+                    self.workspace.read_json(pid, "reports/build-report.json")
+                )
+                build_report_path = "reports/build-report.json"
+
+                def _status(result) -> str:
+                    if result is None:
+                        return "not_run"
+                    if result.succeeded:
+                        return "passed"
+                    return "failed"
+
+                install_status = _status(build.install)
+                lint_status = _status(build.lint)
+                typecheck_status = _status(build.typecheck)
+                build_status = _status(build.build)
+            except Exception:  # noqa: BLE001
+                build_status = "invalid"
+
+        if self.workspace.exists(pid, "reports/source-review-report.json"):
+            try:
+                from ai_frontend_builder.contracts.models import SourceReviewReport
+
+                review = SourceReviewReport.model_validate(
+                    self.workspace.read_json(pid, "reports/source-review-report.json")
+                )
+                source_review_report_path = "reports/source-review-report.json"
+                source_review_status = "approved" if review.approved else "rejected"
+                remaining_blockers = review.blocking_count
+            except Exception:  # noqa: BLE001
+                source_review_status = "invalid"
+
+        if self.workspace.exists(pid, "reports/repair-report.json"):
+            try:
+                from ai_frontend_builder.contracts.models import RepairReport
+
+                repair = RepairReport.model_validate(
+                    self.workspace.read_json(pid, "reports/repair-report.json")
+                )
+                repair_iteration = repair.iterations_used
+            except Exception:  # noqa: BLE001
+                repair_iteration = 0
+
+        if self.workspace.exists(pid, "reports/final-validation-report.json"):
+            try:
+                from ai_frontend_builder.contracts.models import FinalValidationReport
+
+                final = FinalValidationReport.model_validate(
+                    self.workspace.read_json(pid, "reports/final-validation-report.json")
+                )
+                final_approved = final.success
+            except Exception:  # noqa: BLE001
+                final_approved = None
+
         return StatusSnapshot(
             project_id=pid,
             current_phase=str(plan.current_phase),
@@ -430,6 +623,16 @@ class CoordinatorService:
             static_validation_passed=static_passed,
             blocking_findings=blocking_findings,
             generated_app_path=generated_app_path,
+            install_status=install_status,
+            lint_status=lint_status,
+            typecheck_status=typecheck_status,
+            build_status=build_status,
+            source_review_status=source_review_status,
+            repair_iteration=repair_iteration,
+            remaining_blockers=remaining_blockers,
+            final_approved=final_approved,
+            build_report_path=build_report_path,
+            source_review_report_path=source_review_report_path,
         )
 
     def _invoke(

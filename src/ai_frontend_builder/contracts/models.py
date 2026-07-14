@@ -9,9 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ai_frontend_builder.contracts.enums import (
     BuildCheckStatus,
+    BuildCommandType,
+    BuildStage,
     Direction,
+    FileOwner,
     LanguageCode,
     ProjectStatus,
+    ReviewKind,
     ReviewSeverity,
     TodoStatus,
     WorkflowPhase,
@@ -196,6 +200,7 @@ class GenerationPlan(StrictModel):
     package_manager: str = "pnpm"
     shell_layout: str = "top-nav"
     product_type: str = "marketing-website"
+    template_version: str = "4.1.0"
     routes: list[RouteGenerationPlan] = Field(default_factory=list)
     shared_components: list[str] = Field(default_factory=list)
     page_components: list[str] = Field(default_factory=list)
@@ -235,6 +240,7 @@ class GeneratedAppManifest(StrictModel):
     project_id: str
     framework: str = "next.js-app-router"
     shell_layout: str = "top-nav"
+    template_version: str = "4.1.0"
     files: list[GeneratedAppFile] = Field(default_factory=list)
     routes: list[GeneratedRoute] = Field(default_factory=list)
     components: list[GeneratedComponent] = Field(default_factory=list)
@@ -296,8 +302,10 @@ class FrontendGenerationResult(StrictModel):
 
 
 class BuildCheck(StrictModel):
+    """Legacy stage check summary kept for compatibility with FinalReport consumers."""
+
     name: str
-    command: list[str]
+    command: list[str] = Field(default_factory=list)
     status: BuildCheckStatus = BuildCheckStatus.NOT_RUN
     exit_code: int | None = None
     duration_ms: int | None = None
@@ -305,14 +313,98 @@ class BuildCheck(StrictModel):
     stderr_excerpt: str = ""
 
 
+class BuildEnvironment(StrictModel):
+    node_version: str | None = None
+    pnpm_version: str | None = None
+    pnpm_resolved_as: str = ""
+    platform: str = ""
+    cwd: str = ""
+
+
+class BuildCommandResult(StrictModel):
+    command_type: BuildCommandType
+    safe_display_command: str
+    exit_code: int | None = None
+    succeeded: bool = False
+    timed_out: bool = False
+    started_at: datetime = Field(default_factory=utc_now)
+    finished_at: datetime | None = None
+    duration_ms: int | None = None
+    stdout_log_path: str = ""
+    stderr_log_path: str = ""
+    stdout_summary: str = ""
+    stderr_summary: str = ""
+
+
+class BuildFailure(StrictModel):
+    stage: BuildStage
+    command_type: BuildCommandType | None = None
+    message: str
+    exit_code: int | None = None
+    timed_out: bool = False
+    classification: str = "command_failure"
+
+
 class BuildReport(StrictModel):
     project_id: str
+    run_id: str = ""
+    generated_app_path: str = ""
+    environment: BuildEnvironment = Field(default_factory=BuildEnvironment)
+    lockfile_created: bool = False
+    install: BuildCommandResult | None = None
+    security_audit: BuildCommandResult | None = None
+    lint: BuildCommandResult | None = None
+    typecheck: BuildCommandResult | None = None
+    build: BuildCommandResult | None = None
+    dependency_security_report_path: str = "reports/dependency-security-report.json"
     checks: list[BuildCheck] = Field(default_factory=list)
+    succeeded: bool = False
     passed: bool = False
+    blocking_stage: BuildStage | None = None
+    failure: BuildFailure | None = None
     created_at: datetime = Field(default_factory=utc_now)
+
+    def sync_passed(self) -> None:
+        self.passed = self.succeeded
+
+
+class DependencySecurityFinding(StrictModel):
+    dependency: str
+    detected_version: str
+    minimum_accepted_version: str
+    severity: str
+    advisory_reference: str
+    required_remediation: str
+    message: str = ""
+
+
+class DependencySecurityReport(StrictModel):
+    project_id: str
+    package_name: str = "next"
+    declared_version: str | None = None
+    resolved_version: str | None = None
+    minimum_accepted_version: str = "15.5.18"
+    template_version: str = "4.1.0"
+    audit_command_result: BuildCommandResult | None = None
+    critical_count: int = 0
+    high_count: int = 0
+    moderate_count: int = 0
+    low_count: int = 0
+    blocking_findings: list[DependencySecurityFinding] = Field(default_factory=list)
+    warning_findings: list[DependencySecurityFinding] = Field(default_factory=list)
+    audit_log_path: str = ""
+    policy_passed: bool = False
+    audit_passed: bool = False
+    passed: bool = False
+    checked_at: datetime = Field(default_factory=utc_now)
+
+    def recompute_passed(self) -> None:
+        self.passed = self.policy_passed and self.audit_passed and not self.blocking_findings
 
 
 class ReviewFinding(StrictModel):
+    """Phase 2 specification review finding."""
+
     id: str
     severity: ReviewSeverity
     category: str
@@ -338,7 +430,10 @@ class ReviewFinding(StrictModel):
 
 
 class ReviewReport(StrictModel):
+    """Phase 2 specification review report (not source review)."""
+
     project_id: str
+    review_kind: ReviewKind = ReviewKind.SPECIFICATION
     findings: list[ReviewFinding] = Field(default_factory=list)
     blocking_count: int = 0
     iteration: int = 0
@@ -350,6 +445,138 @@ class ReviewReport(StrictModel):
             for finding in self.findings
             if finding.severity == ReviewSeverity.BLOCKING and not finding.resolved
         )
+
+
+class SourceReviewFinding(StrictModel):
+    id: str
+    severity: ReviewSeverity
+    category: str
+    relative_path: str
+    line_hint: int | None = None
+    message: str
+    evidence: str = ""
+    suggested_fix: str = ""
+    file_owner: FileOwner = FileOwner.AGENT
+    repairable: bool = False
+    resolved: bool = False
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _validate_severity(cls, value: Any) -> Any:
+        if isinstance(value, ReviewSeverity):
+            return value
+        if isinstance(value, str):
+            try:
+                return ReviewSeverity(value)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid severity '{value}'. "
+                    f"Allowed: {[s.value for s in ReviewSeverity]}"
+                ) from exc
+        raise ValueError(f"Invalid severity type: {type(value)!r}")
+
+
+class SourceReviewReport(StrictModel):
+    project_id: str
+    review_kind: ReviewKind = ReviewKind.SOURCE_CODE
+    findings: list[SourceReviewFinding] = Field(default_factory=list)
+    blocking_count: int = 0
+    high_count: int = 0
+    medium_count: int = 0
+    low_count: int = 0
+    score: int = Field(default=0, ge=0, le=100)
+    approved: bool = False
+    build_succeeded: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute(self, *, min_score: int = 80) -> None:
+        self.blocking_count = sum(
+            1
+            for f in self.findings
+            if f.severity == ReviewSeverity.BLOCKING and not f.resolved
+        )
+        self.high_count = sum(
+            1
+            for f in self.findings
+            if f.severity == ReviewSeverity.HIGH and not f.resolved
+        )
+        self.medium_count = sum(
+            1
+            for f in self.findings
+            if f.severity == ReviewSeverity.MEDIUM and not f.resolved
+        )
+        self.low_count = sum(
+            1
+            for f in self.findings
+            if f.severity == ReviewSeverity.LOW and not f.resolved
+        )
+        unresolved_high_correctness = any(
+            f.severity == ReviewSeverity.HIGH
+            and not f.resolved
+            and f.category
+            in {
+                "build_correctness",
+                "typescript_safety",
+                "security",
+                "secret_leakage",
+                "next_app_router",
+            }
+            for f in self.findings
+        )
+        self.approved = (
+            self.build_succeeded
+            and self.blocking_count == 0
+            and not unresolved_high_correctness
+            and self.score >= min_score
+        )
+
+
+class RepairAction(StrictModel):
+    finding_id: str
+    relative_path: str
+    action: str
+    previous_sha256: str | None = None
+    new_sha256: str | None = None
+    succeeded: bool = False
+    message: str = ""
+
+
+class RepairIteration(StrictModel):
+    iteration: int = Field(ge=1, le=2)
+    findings_selected: list[str] = Field(default_factory=list)
+    files_changed: list[str] = Field(default_factory=list)
+    actions: list[RepairAction] = Field(default_factory=list)
+    manifest_updated: bool = False
+    static_validation_passed: bool = False
+    build_succeeded: bool = False
+    remaining_blocking_findings: int = 0
+    started_at: datetime = Field(default_factory=utc_now)
+    finished_at: datetime | None = None
+    stop_reason: str | None = None
+
+
+class RepairReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    iterations: list[RepairIteration] = Field(default_factory=list)
+    max_iterations: int = 2
+    iterations_used: int = 0
+    succeeded: bool = False
+    stop_reason: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class FinalValidationReport(StrictModel):
+    project_id: str
+    run_id: str = ""
+    success: bool = False
+    build_passed: bool = False
+    source_review_approved: bool = False
+    repair_iterations_used: int = 0
+    remaining_blocking_findings: int = 0
+    report_paths: dict[str, str] = Field(default_factory=dict)
+    message: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
 
 
 class FrontendReadinessReport(StrictModel):

@@ -20,6 +20,10 @@ Structured artifacts are Pydantic v2 models with `extra="forbid"` and strict enu
 | `GeneratedAppManifest` / `GeneratedAppFile` / `GeneratedRoute` / `GeneratedComponent` | Phase 3 manifest |
 | `StaticValidationFinding` / `StaticValidationReport` | Phase 3 static checks |
 | `FrontendGenerationResult` | Phase 3 run result |
+| `BuildCommandResult` / `BuildReport` / `BuildEnvironment` | Phase 4 command evidence |
+| `SourceReviewFinding` / `SourceReviewReport` | Phase 4 source review (`review_kind=source_code`) |
+| `RepairAction` / `RepairIteration` / `RepairReport` | Phase 4 repair loop |
+| `FinalValidationReport` / `FinalReport` | Phase 4 finalization |
 
 ## Phase 3 persistence paths
 
@@ -29,8 +33,18 @@ Structured artifacts are Pydantic v2 models with `extra="forbid"` and strict enu
 | `reports/generated-app-manifest.json` | `GeneratedAppManifest` |
 | `reports/static-validation.json` | `StaticValidationReport` |
 
-Agent-owned sources live under `generated-app/` and are tracked by manifest hashes (SHA-256).
+## Phase 4 persistence paths
 
+| Path | Contract |
+|------|----------|
+| `reports/build-report.json` | `BuildReport` |
+| `reports/source-review-report.json` | `SourceReviewReport` |
+| `reports/repair-report.json` | `RepairReport` |
+| `reports/final-validation-report.json` | `FinalValidationReport` |
+| `reports/build-logs/*.log` | sanitized command transcripts |
+
+Agent-owned sources live under `generated-app/` and are tracked by manifest hashes (SHA-256).
+`pnpm-lock.yaml` is owned by pnpm and hashed into the manifest after Phase 4.
 
 ## Phase 2 artifact → contract map
 

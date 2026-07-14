@@ -12,6 +12,7 @@ from ai_frontend_builder.contracts.models import (
     GenerationPlan,
     RequirementsSpec,
 )
+from ai_frontend_builder.generation.dependencies import TEMPLATE_VERSION
 from ai_frontend_builder.generation.writer import GeneratedAppWriter, WrittenFileMeta
 
 
@@ -143,6 +144,9 @@ class NextProjectScaffolder:
             "version": "0.1.0",
             "private": True,
             "packageManager": "pnpm@9.15.0",
+            "aifb": {
+                "templateVersion": plan.template_version or TEMPLATE_VERSION,
+            },
             "scripts": {
                 "dev": "next dev",
                 "build": "next build",

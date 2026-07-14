@@ -35,6 +35,10 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "-m \"not frontend_integration\""
+markers = [
+    "frontend_integration: real Node/pnpm install+audit+lint+typecheck+build (slow, network)",
+]
 
 [tool.ruff]
 target-version = "py312"

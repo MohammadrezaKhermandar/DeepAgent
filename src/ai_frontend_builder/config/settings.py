@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,12 +20,62 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
     openai_model: str | None = Field(default=None, alias="OPENAI_MODEL")
     workspace_root: Path = Field(default=Path("workspace"), alias="WORKSPACE_ROOT")
     skills_dir: Path | None = Field(default=None, alias="AIFB_SKILLS_DIR")
+
+    # Phase 4 command timeouts (seconds)
+    lockfile_timeout_seconds: int = Field(default=180, alias="AIFB_LOCKFILE_TIMEOUT_SECONDS")
+    install_timeout_seconds: int = Field(default=600, alias="AIFB_INSTALL_TIMEOUT_SECONDS")
+    security_audit_timeout_seconds: int = Field(
+        default=180, alias="AIFB_SECURITY_AUDIT_TIMEOUT_SECONDS"
+    )
+    lint_timeout_seconds: int = Field(default=180, alias="AIFB_LINT_TIMEOUT_SECONDS")
+    typecheck_timeout_seconds: int = Field(default=180, alias="AIFB_TYPECHECK_TIMEOUT_SECONDS")
+    build_timeout_seconds: int = Field(default=600, alias="AIFB_BUILD_TIMEOUT_SECONDS")
+
+    source_review_min_score: int = Field(default=80, alias="AIFB_SOURCE_REVIEW_MIN_SCORE")
+    max_repair_iterations: int = Field(default=2, alias="AIFB_MAX_REPAIR_ITERATIONS")
+    command_output_summary_chars: int = Field(
+        default=4000, alias="AIFB_COMMAND_OUTPUT_SUMMARY_CHARS"
+    )
+    command_output_memory_chars: int = Field(
+        default=200_000, alias="AIFB_COMMAND_OUTPUT_MEMORY_CHARS"
+    )
+
+    @field_validator(
+        "lockfile_timeout_seconds",
+        "install_timeout_seconds",
+        "security_audit_timeout_seconds",
+        "lint_timeout_seconds",
+        "typecheck_timeout_seconds",
+        "build_timeout_seconds",
+    )
+    @classmethod
+    def _positive_timeout(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("Timeouts must be positive.")
+        if value > 3600:
+            raise ValueError("Timeouts must not exceed 3600 seconds.")
+        return value
+
+    @field_validator("source_review_min_score")
+    @classmethod
+    def _score_bounds(cls, value: int) -> int:
+        if not 0 <= value <= 100:
+            raise ValueError("source_review_min_score must be between 0 and 100.")
+        return value
+
+    @field_validator("max_repair_iterations")
+    @classmethod
+    def _repair_cap(cls, value: int) -> int:
+        if value < 0 or value > 2:
+            raise ValueError("max_repair_iterations must be between 0 and 2.")
+        return value
 
     def resolve_workspace_root(self, override: Path | str | None = None) -> Path:
         base = Path(override) if override is not None else self.workspace_root
@@ -48,6 +98,17 @@ class Settings(BaseSettings):
                 "See .env.example for the documented default."
             )
         return model
+
+    def timeout_for_command(self, command_type: str) -> int:
+        mapping = {
+            "install_lockfile": self.lockfile_timeout_seconds,
+            "install_dependencies": self.install_timeout_seconds,
+            "security_audit": self.security_audit_timeout_seconds,
+            "lint": self.lint_timeout_seconds,
+            "typecheck": self.typecheck_timeout_seconds,
+            "build": self.build_timeout_seconds,
+        }
+        return mapping[command_type]
 
 
 def get_settings() -> Settings:

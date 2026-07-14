@@ -37,3 +37,27 @@ class RetryExhaustionError(AIFBError):
 
 class UnsupportedModelConfigError(AIFBError):
     """Model / API configuration is missing or unsupported."""
+
+
+class PnpmNotFoundError(AIFBError):
+    """pnpm is not available on PATH (and no safe corepack fallback)."""
+
+
+class CommandSecurityError(AIFBError):
+    """Rejected unsafe command, cwd, or executable resolution."""
+
+
+class CommandTimeoutError(AIFBError):
+    """A SafeCommandRunner invocation exceeded its timeout."""
+
+
+class BuildPipelineError(AIFBError):
+    """Phase 4 build pipeline blocked or failed."""
+
+
+class RepairOwnershipError(AIFBError):
+    """Attempted repair of a protected or non-owned file."""
+
+
+class VerificationBlockedError(AIFBError):
+    """Verification cannot proceed (missing tools, stale state, or policy)."""

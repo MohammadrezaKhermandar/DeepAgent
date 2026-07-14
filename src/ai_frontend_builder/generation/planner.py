@@ -17,6 +17,7 @@ from ai_frontend_builder.errors import InvalidArtifactError
 from ai_frontend_builder.generation.dependencies import (
     TEMPLATE_DEPENDENCIES,
     TEMPLATE_DEV_DEPENDENCIES,
+    TEMPLATE_VERSION,
 )
 from ai_frontend_builder.generation.writer import PROTECTED_FILES
 
@@ -116,6 +117,7 @@ def build_generation_plan(
         direction=requirements.direction,
         shell_layout=shell,
         product_type=requirements.product_type,
+        template_version=TEMPLATE_VERSION,
         routes=routes,
         shared_components=shared,
         page_components=sorted({name for page in pages for name in page.components}),

@@ -259,6 +259,7 @@ class GenerationService:
         manifest = GeneratedAppManifest(
             project_id=pid,
             shell_layout=plan.shell_layout,
+            template_version=plan.template_version,
             files=list(scaffold_files),
             protected_files=sorted(PROTECTED_FILES),
         )
