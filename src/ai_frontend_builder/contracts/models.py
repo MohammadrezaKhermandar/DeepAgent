@@ -220,8 +220,27 @@ class ReviewReport(StrictModel):
         )
 
 
+class FrontendReadinessReport(StrictModel):
+    """Phase 2 frontend-developer output — readiness only, no Next.js generation."""
+
+    project_id: str
+    ready: bool
+    missing_artifacts: list[str] = Field(default_factory=list)
+    invalid_artifacts: list[str] = Field(default_factory=list)
+    checked_artifacts: list[str] = Field(default_factory=list)
+    notes: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class ProjectMemory(StrictModel):
     project_id: str
+    thread_id: str | None = None
+    last_run_id: str | None = None
+    current_phase: WorkflowPhase = WorkflowPhase.INIT
+    completed_agents: list[str] = Field(default_factory=list)
+    failed_agents: list[str] = Field(default_factory=list)
+    completed_artifacts: list[str] = Field(default_factory=list)
+    retry_counts: dict[str, int] = Field(default_factory=dict)
     stable_decisions: list[str] = Field(default_factory=list)
     user_approved_choices: list[str] = Field(default_factory=list)
     page_list: list[str] = Field(default_factory=list)
@@ -230,6 +249,7 @@ class ProjectMemory(StrictModel):
     selected_components: list[str] = Field(default_factory=list)
     unresolved_questions: list[str] = Field(default_factory=list)
     artifact_refs: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
 

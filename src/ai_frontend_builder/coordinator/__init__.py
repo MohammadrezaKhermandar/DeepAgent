@@ -1,5 +1,17 @@
-"""Coordinator Agent package.
+"""Coordinator Agent package — real ``create_deep_agent`` wiring (Phase 2)."""
 
-Phase 2 will wire ``create_deep_agent`` here with specialist sub-agents.
-Phase 1 only exposes registry metadata via ``ai_frontend_builder.agents.registry``.
-"""
+from ai_frontend_builder.coordinator.prompts import COORDINATOR_SYSTEM_PROMPT
+from ai_frontend_builder.coordinator.service import (
+    CoordinatorService,
+    RunResult,
+    StatusSnapshot,
+    abbreviate_id,
+)
+
+__all__ = [
+    "COORDINATOR_SYSTEM_PROMPT",
+    "CoordinatorService",
+    "RunResult",
+    "StatusSnapshot",
+    "abbreviate_id",
+]

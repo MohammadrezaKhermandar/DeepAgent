@@ -9,11 +9,16 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ai_frontend_builder.agents.fake_runner import FakeAgentRunner
 from ai_frontend_builder.agents.registry import COORDINATOR_NAME
 from ai_frontend_builder.config.settings import get_settings
 from ai_frontend_builder.contracts.enums import TodoStatus
 from ai_frontend_builder.contracts.models import TodoPlan
+from ai_frontend_builder.coordinator.service import CoordinatorService, abbreviate_id
+from ai_frontend_builder.errors import (
+    AIFBError,
+    ResumeFailureError,
+    UnsupportedModelConfigError,
+)
 from ai_frontend_builder.filesystem.workspace import WorkspaceError, WorkspaceManager
 from ai_frontend_builder.memory.todo_plan import TodoPlanService
 from ai_frontend_builder.skills.loader import SkillLoader
@@ -46,6 +51,8 @@ def _print_status_panel(
     build_status: str,
     repair_iteration: int,
     output_path: str,
+    thread_id: str | None = None,
+    last_run_id: str | None = None,
 ) -> None:
     table = Table(show_header=False, box=None, padding=(0, 1))
     table.add_column("key", style="cyan")
@@ -56,6 +63,8 @@ def _print_status_panel(
     table.add_row("Artifact", artifact_path)
     table.add_row("Build status", build_status)
     table.add_row("Repair iteration", str(repair_iteration))
+    table.add_row("Thread", abbreviate_id(thread_id))
+    table.add_row("Last run", abbreviate_id(last_run_id))
     table.add_row("Output path", output_path)
     console.print(Panel(table, title="AI Frontend Builder", border_style="green"))
 
@@ -106,38 +115,19 @@ def build_cmd(
     model: str | None = typer.Option(
         None,
         "--model",
-        help="Override OPENAI_MODEL for this run (Phase 2+).",
+        help="Override OPENAI_MODEL for this run.",
     ),
     mock_model: bool = typer.Option(
         False,
         "--mock-model",
-        help="Use deterministic FakeAgentRunner (no API key required).",
+        help="Use deterministic scripted models on the real Deep Agent graph (no API key).",
     ),
     verbose: bool = typer.Option(False, "--verbose", help="Print extra diagnostics."),
 ) -> None:
-    """Initialize a project workspace and optionally run the mock pipeline."""
+    """Create a project and run Coordinator orchestration (Phase 2 specs)."""
     settings = get_settings()
     brief = _read_brief(brief_file, interactive=brief_file is None)
-
-    if not mock_model:
-        try:
-            resolved_model = settings.require_model(model)
-        except ValueError as exc:
-            err_console.print(f"[red]{exc}[/red]")
-            err_console.print(
-                "Phase 1 real orchestration is not wired yet. "
-                "Use [bold]--mock-model[/bold] for a local demo run."
-            )
-            raise typer.Exit(code=2) from exc
-        err_console.print(
-            "[yellow]Real Deep Agents orchestration ships in Phase 2.[/yellow]\n"
-            f"Resolved model would be: [cyan]{resolved_model}[/cyan]\n"
-            "Re-run with [bold]--mock-model[/bold] to initialize a mock project now."
-        )
-        raise typer.Exit(code=2)
-
     workspace = _workspace(output_dir)
-    runner = FakeAgentRunner(workspace)
 
     project_id: str | None = None
     if project_name:
@@ -148,41 +138,97 @@ def build_cmd(
 
     if verbose:
         console.print(f"[dim]workspace_root={workspace.workspace_root}[/dim]")
+        console.print(f"[dim]mock_model={mock_model}[/dim]")
 
-    result = runner.run_mock_project(
-        brief=brief,
-        project_name=project_name or "نوآویژن",
-        project_id=project_id,
+    service = CoordinatorService(
+        workspace,
+        settings=settings,
+        mock_model=mock_model,
+        model_name=model,
     )
+    try:
+        result = service.build(
+            brief=brief,
+            project_name=project_name or "نوآویژن",
+            project_id=project_id,
+        )
+    except UnsupportedModelConfigError as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    except (AIFBError, WorkspaceError) as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
 
-    plan = TodoPlanService(workspace).load(result["project_id"])
+    plan = TodoPlanService(workspace).load(result.project_id)
     done, total = plan.progress()
     _print_status_panel(
         agent=COORDINATOR_NAME,
         phase=str(plan.current_phase),
         todo_progress=f"{done}/{total}",
-        artifact_path="plan/plan.json + specs/* + memory/project-memory.json",
+        artifact_path="specs/* + reports/* + memory/*",
         build_status="not_run (Phase 4)",
         repair_iteration=0,
-        output_path=result["workspace"],
+        output_path=result.workspace,
+        thread_id=result.thread_id,
+        last_run_id=result.run_id,
     )
-    console.print(
-        f"[green]Mock project initialized:[/green] [bold]{result['project_id']}[/bold]"
-    )
+    if result.success:
+        console.print(
+            f"[green]Phase 2 run completed:[/green] [bold]{result.project_id}[/bold]"
+            f" (mock={result.mock_model}, real_graph={result.used_real_graph})"
+        )
+    else:
+        err_console.print(
+            f"[red]Phase 2 run failed:[/red] [bold]{result.project_id}[/bold]\n"
+            f"{result.message}"
+        )
+        raise typer.Exit(code=1)
 
 
 @app.command("resume")
 def resume_cmd(
     project_id: str = typer.Argument(..., help="Project id under the workspace root."),
     output_dir: Path | None = typer.Option(None, "--output-dir"),
+    model: str | None = typer.Option(None, "--model"),
+    mock_model: bool = typer.Option(
+        False,
+        "--mock-model",
+        help="Resume with scripted models on the real Deep Agent graph.",
+    ),
 ) -> None:
-    """Resume support stub — loads plan/memory and shows status (full orchestration in Phase 2)."""
+    """Resume an existing project using the same thread ID and checkpoints."""
+    settings = get_settings()
     workspace = _workspace(output_dir)
-    _show_project_status(workspace, project_id)
-    console.print(
-        "[yellow]Phase 1:[/yellow] checkpoint resume is metadata-only. "
-        "LangGraph thread resume arrives in Phase 2."
+    service = CoordinatorService(
+        workspace,
+        settings=settings,
+        mock_model=mock_model,
+        model_name=model,
     )
+    try:
+        result = service.resume(project_id)
+    except (ResumeFailureError, UnsupportedModelConfigError, AIFBError, WorkspaceError) as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    plan = TodoPlanService(workspace).load(result.project_id)
+    done, total = plan.progress()
+    _print_status_panel(
+        agent=COORDINATOR_NAME,
+        phase=str(plan.current_phase),
+        todo_progress=f"{done}/{total}",
+        artifact_path="specs/* + reports/* + memory/*",
+        build_status="not_run (Phase 4)",
+        repair_iteration=0,
+        output_path=result.workspace,
+        thread_id=result.thread_id,
+        last_run_id=result.run_id,
+    )
+    if result.success:
+        console.print(f"[green]Resume completed:[/green] [bold]{result.project_id}[/bold]")
+    else:
+        err_console.print(f"[red]Resume failed:[/red] {result.message}")
+        raise typer.Exit(code=1)
 
 
 @app.command("status")
@@ -190,44 +236,56 @@ def status_cmd(
     project_id: str = typer.Argument(..., help="Project id under the workspace root."),
     output_dir: Path | None = typer.Option(None, "--output-dir"),
 ) -> None:
-    """Show phase, todo progress, and artifact presence for a project."""
+    """Show phase, todo progress, and artifact validation (no LLM call)."""
     workspace = _workspace(output_dir)
-    _show_project_status(workspace, project_id)
-
-
-def _show_project_status(workspace: WorkspaceManager, project_id: str) -> None:
+    service = CoordinatorService(workspace, mock_model=True)
     try:
-        pid = WorkspaceManager.normalize_project_id(project_id)
-        root = workspace.project_root(pid)
-        if not root.exists():
-            raise WorkspaceError(f"Project not found: {pid}")
-        plan = TodoPlanService(workspace).load(pid)
-    except (WorkspaceError, FileNotFoundError, OSError) as exc:
+        snap = service.status(project_id)
+    except (AIFBError, WorkspaceError, FileNotFoundError, OSError) as exc:
         err_console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
 
-    done, total = plan.progress()
-    artifacts = workspace.list_artifact_status(pid)
-    present = [name for name, ok in artifacts.items() if ok]
-
+    present = [k for k, v in snap.artifact_validation.items() if v == "valid"]
     _print_status_panel(
-        agent=_current_agent(plan),
-        phase=str(plan.current_phase),
-        todo_progress=f"{done}/{total}",
-        artifact_path=", ".join(present) if present else "(none)",
-        build_status="passed" if artifacts.get("build_report") else "not_run",
+        agent=_current_agent_from_workspace(workspace, snap.project_id),
+        phase=snap.current_phase,
+        todo_progress=f"{snap.todo_done}/{snap.todo_total}",
+        artifact_path=", ".join(present) if present else "(none valid)",
+        build_status="not_run",
         repair_iteration=0,
-        output_path=str(root),
+        output_path=snap.workspace,
+        thread_id=snap.thread_id,
+        last_run_id=snap.last_run_id,
     )
 
     table = Table(title="Todos", show_lines=False)
     table.add_column("ID")
     table.add_column("Status")
     table.add_column("Phase")
+    plan = TodoPlanService(workspace).load(snap.project_id)
     for item in plan.items:
         style = "green" if item.status == TodoStatus.DONE else None
         table.add_row(item.id, str(item.status), str(item.phase), style=style)
     console.print(table)
+
+    agents = Table(title="Agents")
+    agents.add_column("Completed")
+    agents.add_column("Failed")
+    agents.add_row(
+        ", ".join(snap.completed_agents) or "(none)",
+        ", ".join(snap.failed_agents) or "(none)",
+    )
+    console.print(agents)
+
+    if snap.blockers:
+        console.print("[yellow]Blockers:[/yellow]")
+        for blocker in snap.blockers:
+            console.print(f"- {blocker}")
+
+
+def _current_agent_from_workspace(workspace: WorkspaceManager, project_id: str) -> str:
+    plan = TodoPlanService(workspace).load(project_id)
+    return _current_agent(plan)
 
 
 def _current_agent(plan: TodoPlan) -> str:

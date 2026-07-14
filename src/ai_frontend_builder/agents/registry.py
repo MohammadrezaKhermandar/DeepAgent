@@ -69,22 +69,30 @@ SPECIALIST_AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         name="frontend-developer",
-        description="Generate a multi-page RTL Next.js App Router application.",
-        input_expectations="All approved specs and component/motion manifests.",
-        output_artifact="generated-app/",
+        description=(
+            "Verify frontend specification readiness (Phase 2); "
+            "Next.js generation is deferred to Phase 3."
+        ),
+        input_expectations="All approved frontend specification artifacts.",
+        output_artifact="reports/frontend-readiness.json",
         system_prompt_summary=(
-            "You are a senior Next.js engineer. Generate TypeScript strict, Tailwind 4, "
-            "shadcn/ui, next-themes, Persian RTL apps with separate routes and layouts."
+            "You are a senior Next.js engineer. In Phase 2, only verify that required "
+            "specs exist and are consistent, then write a readiness report. "
+            "Do not generate Next.js files yet."
         ),
     ),
     AgentSpec(
         name="code-review",
-        description="Review generated code against build reports and quality bars.",
-        input_expectations="generated-app sources plus reports/build-report.json.",
+        description=(
+            "Review specification completeness and consistency (Phase 2); "
+            "source-code review is deferred."
+        ),
+        input_expectations="Validated specs plus frontend readiness report.",
         output_artifact="reports/review-report.json",
         system_prompt_summary=(
-            "You are a strict code reviewer. Flag blocking issues for RTL, a11y, "
-            "architecture, secrets, and design-token consistency."
+            "You are a strict reviewer. In Phase 2, flag blocking gaps in specs "
+            "(RTL, a11y notes, missing pages, inconsistent branding). "
+            "Do not review application source code yet."
         ),
     ),
 )

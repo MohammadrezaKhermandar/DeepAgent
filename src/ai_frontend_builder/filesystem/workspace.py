@@ -131,11 +131,17 @@ class WorkspaceManager:
     def path_review_report(self, project_id: str) -> Path:
         return self.resolve_path(project_id, "reports/review-report.json")
 
+    def path_frontend_readiness(self, project_id: str) -> Path:
+        return self.resolve_path(project_id, "reports/frontend-readiness.json")
+
     def path_final_report(self, project_id: str) -> Path:
         return self.resolve_path(project_id, "reports/final-report.md")
 
     def path_events_log(self, project_id: str) -> Path:
         return self.resolve_path(project_id, "logs/events.jsonl")
+
+    def path_checkpoints(self, project_id: str) -> Path:
+        return self.resolve_path(project_id, "memory/checkpoints.sqlite3")
 
     def write_text(self, project_id: str, relative: str | Path, content: str) -> Path:
         path = self.resolve_path(project_id, relative)
@@ -177,9 +183,11 @@ class WorkspaceManager:
             "motion": "specs/motion.json",
             "project_memory": "memory/project-memory.json",
             "context_summary": "memory/context-summary.md",
+            "frontend_readiness": "reports/frontend-readiness.json",
             "build_report": "reports/build-report.json",
             "review_report": "reports/review-report.json",
             "final_report": "reports/final-report.md",
+            "checkpoints": "memory/checkpoints.sqlite3",
         }
         return {name: self.exists(project_id, rel) for name, rel in mapping.items()}
 

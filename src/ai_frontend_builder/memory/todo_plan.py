@@ -37,19 +37,34 @@ DEFAULT_TODO_DEFINITIONS: list[tuple[str, str, WorkflowPhase, str | None]] = [
     ("animation", "Specify motion and animation", WorkflowPhase.ANIMATION, "animation"),
     (
         "frontend-developer",
-        "Generate Next.js application",
+        "Verify frontend specification readiness (Phase 2)",
         WorkflowPhase.FRONTEND_DEVELOPMENT,
         "frontend-developer",
     ),
-    ("validation", "Run lint, typecheck, and build", WorkflowPhase.VALIDATION, "coordinator"),
-    ("code-review", "Run Code Review Agent", WorkflowPhase.CODE_REVIEW, "code-review"),
+    (
+        "validation",
+        "Run lint, typecheck, and build (Phase 4)",
+        WorkflowPhase.VALIDATION,
+        "coordinator",
+    ),
+    (
+        "code-review",
+        "Review specification completeness (Phase 2)",
+        WorkflowPhase.CODE_REVIEW,
+        "code-review",
+    ),
     (
         "repair",
-        "Repair blocking issues (max 2 iterations)",
+        "Repair blocking issues (max 2 iterations) (Phase 4)",
         WorkflowPhase.REPAIR,
         "frontend-developer",
     ),
-    ("final-report", "Produce final report", WorkflowPhase.FINAL_REPORT, "coordinator"),
+    (
+        "final-report",
+        "Produce Phase 2 run summary",
+        WorkflowPhase.FINAL_REPORT,
+        "coordinator",
+    ),
 ]
 
 
