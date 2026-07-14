@@ -15,12 +15,22 @@ Structured artifacts are Pydantic v2 models with `extra="forbid"` and strict enu
 | `BrandingSpec` | Brand voice and palette |
 | `ComponentSpec` / `ComponentManifest` | Reusable UI inventory |
 | `MotionSpec` | Animation definitions |
-| `FrontendReadinessReport` | Phase 2 frontend-developer readiness (no Next.js) |
-| `GeneratedFile` | Generated path metadata (Phase 3+) |
-| `BuildCheck` / `BuildReport` | Deterministic validation results (Phase 4) |
-| `ReviewFinding` / `ReviewReport` | Spec review (Phase 2) / code review (Phase 4) |
-| `ProjectMemory` / `ProjectSummary` | Stable memory and status |
-| `FinalReport` | Terminal success/failure report |
+| `FrontendReadinessReport` | Phase 2 readiness |
+| `GenerationPlan` / `RouteGenerationPlan` / `DependencySpec` | Phase 3 plan |
+| `GeneratedAppManifest` / `GeneratedAppFile` / `GeneratedRoute` / `GeneratedComponent` | Phase 3 manifest |
+| `StaticValidationFinding` / `StaticValidationReport` | Phase 3 static checks |
+| `FrontendGenerationResult` | Phase 3 run result |
+
+## Phase 3 persistence paths
+
+| Path | Contract |
+|------|----------|
+| `reports/generation-plan.json` | `GenerationPlan` |
+| `reports/generated-app-manifest.json` | `GeneratedAppManifest` |
+| `reports/static-validation.json` | `StaticValidationReport` |
+
+Agent-owned sources live under `generated-app/` and are tracked by manifest hashes (SHA-256).
+
 
 ## Phase 2 artifact → contract map
 

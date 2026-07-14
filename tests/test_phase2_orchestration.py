@@ -129,7 +129,9 @@ def test_artifact_write_validated_before_persist(tmp_path: Path) -> None:
 def test_mocked_e2e_real_graph(tmp_path: Path) -> None:
     brief = (Path(__file__).parent / "fixtures" / "brief_fa.md").read_text(encoding="utf-8")
     wm = WorkspaceManager(tmp_path / "workspace")
-    service = CoordinatorService(wm, mock_model=True, mock_scenario="happy")
+    service = CoordinatorService(
+        wm, mock_model=True, mock_scenario="happy", include_generation=False
+    )
     result = service.build(brief=brief, project_name="demo-fa", project_id="demo-phase2")
     assert result.used_real_graph is True
     assert result.success is True
@@ -185,7 +187,10 @@ def test_invalid_product_analysis_blocks_downstream(tmp_path: Path) -> None:
     brief = (Path(__file__).parent / "fixtures" / "brief_fa.md").read_text(encoding="utf-8")
     wm = WorkspaceManager(tmp_path / "workspace")
     service = CoordinatorService(
-        wm, mock_model=True, mock_scenario="invalid_product_analysis"
+        wm,
+        mock_model=True,
+        mock_scenario="invalid_product_analysis",
+        include_generation=False,
     )
     result = service.build(brief=brief, project_name="bad-pa", project_id="bad-pa")
     assert result.success is False
@@ -226,7 +231,9 @@ def test_resume_reuses_thread_and_skips_completed(tmp_path: Path) -> None:
     memory.completed_artifacts = ["specs/requirements.json", "specs/pages.json"]
     ProjectMemoryStore(wm).save(memory)
 
-    service = CoordinatorService(wm, mock_model=True, mock_scenario="resume")
+    service = CoordinatorService(
+        wm, mock_model=True, mock_scenario="resume", include_generation=False
+    )
     result = service.resume(pid)
     assert result.success is True
     assert result.thread_id == "thread-stable-resume-001"
@@ -252,7 +259,7 @@ def test_status_performs_no_model_call(tmp_path: Path, monkeypatch: pytest.Monke
         raise AssertionError("status must not build a Deep Agent graph")
 
     monkeypatch.setattr(svc, "create_deep_agent", _boom)
-    service = CoordinatorService(wm, mock_model=True)
+    service = CoordinatorService(wm, mock_model=True, include_generation=False)
     snap = service.status("status-demo")
     assert snap.project_id == "status-demo"
     assert snap.todo_total == 13

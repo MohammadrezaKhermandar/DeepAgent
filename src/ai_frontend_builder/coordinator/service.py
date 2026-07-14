@@ -85,6 +85,10 @@ class RunResult:
     failed_agents: list[str] = field(default_factory=list)
     used_real_graph: bool = True
     mock_model: bool = False
+    generation_passed: bool | None = None
+    generated_app_path: str | None = None
+    routes_count: int = 0
+    files_count: int = 0
 
 
 @dataclass
@@ -100,6 +104,13 @@ class StatusSnapshot:
     artifact_validation: dict[str, str]
     blockers: list[str]
     workspace: str
+    generation_state: str = "not_started"
+    routes_generated: int = 0
+    files_generated: int = 0
+    manifest_present: bool = False
+    static_validation_passed: bool | None = None
+    blocking_findings: int = 0
+    generated_app_path: str | None = None
 
 
 def _ensure_harness_profile() -> None:
@@ -151,12 +162,16 @@ class CoordinatorService:
         mock_model: bool = False,
         model_name: str | None = None,
         mock_scenario: str = "happy",
+        include_generation: bool = True,
+        regenerate: bool = False,
     ) -> None:
         self.workspace = workspace
         self.settings = settings or get_settings()
         self.mock_model = mock_model
         self.model_name = model_name
         self.mock_scenario = mock_scenario
+        self.include_generation = include_generation
+        self.regenerate = regenerate
         self.plans = TodoPlanService(workspace)
         self.memory_store = ProjectMemoryStore(workspace)
 
@@ -195,13 +210,14 @@ class CoordinatorService:
         memory.current_phase = WorkflowPhase.PRODUCT_ANALYSIS
         self.memory_store.save(memory)
 
-        return self._invoke(
+        result = self._invoke(
             project_id=pid,
             run_id=run_id,
             thread_id=thread_id,
             resume=False,
             product_name=project_name or pid,
         )
+        return self._maybe_generate(result)
 
     def resume(self, project_id: str) -> RunResult:
         pid = WorkspaceManager.normalize_project_id(project_id)
@@ -231,7 +247,37 @@ class CoordinatorService:
             (d.split("=", 1)[1] for d in memory.stable_decisions if d.startswith("product_name=")),
             pid,
         )
-        return self._invoke(
+
+        # If Phase 2 specs are already valid, skip upstream re-run and generate/resume app.
+        completed_valid, _next, _blockers = self._resume_hints(pid)
+        phase2_complete = all(
+            stage in completed_valid
+            for stage in (
+                "product-analysis",
+                "design-system",
+                "color-branding",
+                "ui-components",
+                "animation",
+            )
+        ) and self.workspace.exists(pid, "reports/frontend-readiness.json")
+
+        if phase2_complete and self.include_generation:
+            result = RunResult(
+                project_id=pid,
+                run_id=run_id,
+                thread_id=thread_id,
+                success=True,
+                workspace=str(root),
+                message="Phase 2 complete; resuming generation.",
+                completed_agents=list(memory.completed_agents),
+                failed_agents=list(memory.failed_agents),
+                used_real_graph=True,
+                mock_model=self.mock_model,
+            )
+            logger.append("generation_resumed")
+            return self._maybe_generate(result)
+
+        result = self._invoke(
             project_id=pid,
             run_id=run_id,
             thread_id=thread_id,
@@ -239,6 +285,77 @@ class CoordinatorService:
             product_name=product_name,
             mock_scenario_override="resume" if self.mock_model else None,
         )
+        return self._maybe_generate(result)
+
+    def generate(self, project_id: str, *, regenerate: bool | None = None) -> RunResult:
+        """Generate (or regenerate) generated-app from validated Phase 2 artifacts."""
+        pid = WorkspaceManager.normalize_project_id(project_id)
+        memory = self.memory_store.load(pid)
+        if not memory.thread_id:
+            raise ResumeFailureError(
+                f"Project {pid} has no thread_id; refusing to create an unrelated thread."
+            )
+        run_id = new_run_id()
+        result = RunResult(
+            project_id=pid,
+            run_id=run_id,
+            thread_id=memory.thread_id,
+            success=True,
+            workspace=str(self.workspace.project_root(pid)),
+            message="Generation requested.",
+            used_real_graph=True,
+            mock_model=self.mock_model,
+        )
+        previous = self.include_generation
+        previous_regen = self.regenerate
+        try:
+            self.include_generation = True
+            if regenerate is not None:
+                self.regenerate = regenerate
+            return self._maybe_generate(result)
+        finally:
+            self.include_generation = previous
+            self.regenerate = previous_regen
+
+    def _maybe_generate(self, result: RunResult) -> RunResult:
+        if not self.include_generation or not result.success:
+            return result
+        from ai_frontend_builder.generation.service import GenerationService
+
+        gen = GenerationService(
+            self.workspace,
+            mock_model=self.mock_model,
+            model_name=self.model_name,
+            openai_api_key=self.settings.openai_api_key,
+            settings_model=self.settings.openai_model,
+        )
+        try:
+            gen_result = gen.generate(
+                result.project_id,
+                run_id=result.run_id,
+                thread_id=result.thread_id,
+                regenerate=self.regenerate,
+            )
+        except Exception as exc:
+            result.success = False
+            result.message = f"Generation failed: {exc}"
+            result.generation_passed = False
+            return result
+
+        result.generation_passed = gen_result.validation_passed
+        result.generated_app_path = gen_result.generated_app_path
+        result.routes_count = gen_result.routes_count
+        result.files_count = gen_result.files_count
+        if not gen_result.validation_passed:
+            result.success = False
+            result.message = (
+                f"Static validation failed with {gen_result.blocking_findings} blocking finding(s)."
+            )
+        else:
+            result.message = (
+                (result.message + " ") if result.message else ""
+            ) + "Phase 3 generation complete."
+        return result
 
     def status(self, project_id: str) -> StatusSnapshot:
         """Return project status without invoking any model."""
@@ -254,6 +371,46 @@ class CoordinatorService:
         for item in plan.items:
             if item.status == TodoStatus.FAILED and item.error:
                 blockers.append(f"{item.id}: {item.error}")
+
+        generation_state = "not_started"
+        routes_generated = 0
+        files_generated = 0
+        manifest_present = self.workspace.exists(pid, "reports/generated-app-manifest.json")
+        static_passed: bool | None = None
+        blocking_findings = 0
+        generated_app_path = str(self.workspace.path_generated_app(pid))
+        if manifest_present:
+            generation_state = "manifest_present"
+            try:
+                from ai_frontend_builder.contracts.models import GeneratedAppManifest
+
+                manifest = GeneratedAppManifest.model_validate(
+                    self.workspace.read_json(pid, "reports/generated-app-manifest.json")
+                )
+                routes_generated = len(manifest.routes)
+                files_generated = len(manifest.files)
+            except Exception:  # noqa: BLE001
+                generation_state = "manifest_invalid"
+        if self.workspace.exists(pid, "reports/static-validation.json"):
+            try:
+                from ai_frontend_builder.contracts.models import StaticValidationReport
+
+                report = StaticValidationReport.model_validate(
+                    self.workspace.read_json(pid, "reports/static-validation.json")
+                )
+                static_passed = report.passed
+                blocking_findings = report.blocking_count
+                generation_state = "validated" if report.passed else "validation_failed"
+            except Exception:  # noqa: BLE001
+                generation_state = "validation_invalid"
+        if any(self.workspace.path_generated_app(pid).iterdir()):
+            files_generated = max(
+                files_generated,
+                sum(1 for _ in self.workspace.path_generated_app(pid).rglob("*") if _.is_file()),
+            )
+            if generation_state == "not_started":
+                generation_state = "partial"
+
         return StatusSnapshot(
             project_id=pid,
             current_phase=str(plan.current_phase),
@@ -266,6 +423,13 @@ class CoordinatorService:
             artifact_validation=validation,
             blockers=blockers,
             workspace=str(root),
+            generation_state=generation_state,
+            routes_generated=routes_generated,
+            files_generated=files_generated,
+            manifest_present=manifest_present,
+            static_validation_passed=static_passed,
+            blocking_findings=blocking_findings,
+            generated_app_path=generated_app_path,
         )
 
     def _invoke(

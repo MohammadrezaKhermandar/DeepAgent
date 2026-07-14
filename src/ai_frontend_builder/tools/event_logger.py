@@ -40,6 +40,20 @@ KNOWN_EVENT_TYPES = frozenset(
         "brief_saved",
         "mock_artifacts_ready",
         "test",
+        "generation_started",
+        "generation_plan_created",
+        "scaffold_created",
+        "frontend_generation_delegated",
+        "generated_file_written",
+        "generated_route_registered",
+        "generated_component_registered",
+        "manifest_created",
+        "static_validation_started",
+        "static_validation_completed",
+        "generation_completed",
+        "generation_failed",
+        "generation_resumed",
+        "regeneration_started",
     }
 )
 

@@ -1,114 +1,58 @@
 # AI Frontend Builder
 
-عامل عمیق (Deep Agent) فارسی‌محور برای ساخت فرانت‌اند Next.js از روی شرح محصول به‌زبان طبیعی.
+عامل عمیق فارسی‌محور برای ساخت فرانت‌اند Next.js از روی شرح محصول.
 
-> **وضعیت فعلی: فاز ۲ کامل شده است.** هماهنگی واقعی با `create_deep_agent`، هفت ساب‌ایجنت تخصصی، حافظه پروژه، checkpointهای SQLite، resume با thread پایدار، و تست E2E با مدل اسکریپتی (بدون OpenAI) آماده است. تولید Next.js در فاز ۳ است.
+> **وضعیت فعلی: فاز ۳ کامل شده است.** مشخصات فاز ۲ مصرف می‌شوند و یک اپ Next.js چندصفحه‌ای فارسی/RTL زیر `generated-app/` تولید می‌شود. نصب/build در فاز ۴ است و ادعا نمی‌شود که اپ الان compile می‌شود.
 
-## هدف پروژه
+## معماری (خلاصه)
 
-سیستم مثل یک تیم محصول/طراحی/توسعه فرانت‌اند عمل می‌کند: تحلیل درخواست، تولید مشخصات، سیستم طراحی، سپس در فازهای بعد تولید اپلیکیشن چندصفحه‌ای RTL، اعتبارسنجی، بازبینی و تعمیر.
+- Coordinator با `create_deep_agent` + تفویض `task`
+- **هیبرید فاز ۳:** scaffolder قطعی برای فایل‌های محافظت‌شده + `frontend-developer` برای صفحات/کامپوننت‌های محصول
+- اعتبارسنجی استاتیک بدون Node/pnpm
+- Mock با `ScriptedChatModel` روی گراف واقعی — بدون OpenAI
 
-## معماری Deep Agent (خلاصه)
-
-- **Coordinator** با `deepagents.create_deep_agent` ساخته می‌شود.
-- هفت ساب‌ایجنت: `product-analysis`, `design-system`, `color-branding`, `ui-components`, `animation`, `frontend-developer`, `code-review`.
-- تفویض از طریق ابزار رسمی `task` (با `subagent_type`) انجام می‌شود.
-- ابزارهای فایل/شل پیش‌فرض Deep Agents با `HarnessProfile.excluded_tools` مخفی می‌شوند؛ فقط ابزارهای محدود به `WorkspaceManager` در اختیار عامل‌هاست.
-- `FakeAgentRunner` فقط به‌عنوان fixture سبک فاز ۱ نگه داشته شده؛ اثبات orchestration واقعی مدل اسکریپتی روی گراف کامپایل‌شده است.
-
-جزئیات: [docs/architecture.md](docs/architecture.md) و [AGENTS.md](AGENTS.md).
-
-## پیش‌نیازها
-
-- Python 3.12+ (کمتر از 3.14)
-- [uv](https://github.com/astral-sh/uv)
-- برای اجرای واقعی: `OPENAI_API_KEY` و `OPENAI_MODEL`
-
-## نصب
+## نصب backend
 
 ```bash
 uv sync --extra dev
 ```
 
-## متغیرهای محیطی
+## CLI
 
 ```bash
-copy .env.example .env
-```
-
-| متغیر | توضیح |
-|--------|--------|
-| `OPENAI_API_KEY` | کلید API (هرگز commit نشود؛ فقط در runtime) |
-| `OPENAI_MODEL` | شناسه مدل؛ پیش‌فرض مستند: `gpt-4.1` |
-| `WORKSPACE_ROOT` | ریشه workspace (پیش‌فرض: `workspace`) |
-| `AIFB_SKILLS_DIR` | مسیر اختیاری skills |
-
-## دستورات CLI
-
-```bash
-uv run aifb --help
-uv run aifb skills list
 uv run aifb build --mock-model --project-name demo-fa --brief-file tests/fixtures/brief_fa.md
+uv run aifb generate demo-fa --mock-model
 uv run aifb status demo-fa
 uv run aifb resume demo-fa --mock-model
 ```
 
-### Mock (بدون API)
+- `build`: فاز ۲ + تولید فاز ۳ (با `--skip-generation` فقط مشخصات)
+- `generate`: فقط از روی specs معتبر، بدون تحلیل دوباره
+- `--regenerate`: بازتولید فایل‌های متعلق به agent (scaffold محافظت‌شده می‌ماند)
+- هیچ‌کدام `pnpm install` یا build اجرا نمی‌کنند
 
-```bash
-uv run aifb build --mock-model --project-name demo-fa --brief-file tests/fixtures/brief_fa.md
+## ساختار generated-app
+
+```
+generated-app/
+  package.json, tsconfig.json, next.config.ts, ...
+  src/app/layout.tsx, globals.css, page.tsx, about/...
+  src/components/{app-shell,sections,shared,ui}/
+  src/lib/{utils,navigation,fixtures}.ts
 ```
 
-گراف واقعی Deep Agent با `ScriptedChatModel` اجرا می‌شود؛ مشخصات معتبر، plan، memory، context summary و `memory/checkpoints.sqlite3` نوشته می‌شوند.
-
-### اجرای واقعی
-
-بدون `--mock-model` به `OPENAI_API_KEY` و `OPENAI_MODEL`/`--model` نیاز است. تست‌های خودکار این مسیر را صدا نمی‌زنند.
-
-### Resume و Status
+## تست
 
 ```bash
-uv run aifb status <project-id>
-uv run aifb resume <project-id> --mock-model
-```
-
-- `status` هیچ فراخوانی مدلی انجام نمی‌دهد.
-- `resume` همان `thread_id` را از ProjectMemory بازمی‌خواند، checkpoint SQLite را استفاده می‌کند، و مراحل معتبر کامل‌شده را رد می‌کند.
-
-## تست و کیفیت
-
-```bash
-uv run pytest
+uv run pytest -q
 uv run ruff check .
 ```
 
-## ساختار خروجی پروژه
-
-```
-workspace/<project-id>/
-  input/brief.md
-  plan/plan.json
-  specs/*.json
-  memory/project-memory.json
-  memory/context-summary.md
-  memory/checkpoints.sqlite3
-  reports/frontend-readiness.json   # فاز ۲
-  reports/review-report.json        # فاز ۲ (بازبینی مشخصات)
-  generated-app/                    # فاز ۳
-  logs/events.jsonl
-```
-
-## فازهای باقی‌مانده
+## فازهای بعدی
 
 | فاز | محتوا |
 |-----|--------|
-| ۳ | تولید Next.js RTL چند صفحه‌ای |
-| ۴ | CommandRunner امن، lint/typecheck/build، بازبینی کد و تعمیر |
-| ۵ | بازبینی بصری، یکپارچه‌سازی skills، دمو نهایی |
+| ۴ | pnpm install، lint/typecheck/build، بازبینی کد و تعمیر |
+| ۵ | بازبینی بصری و skills |
 
-## مستندات
-
-- [docs/architecture.md](docs/architecture.md)
-- [docs/agent-contracts.md](docs/agent-contracts.md)
-- [docs/security.md](docs/security.md)
-- [docs/demo-script.md](docs/demo-script.md)
+جزئیات: [docs/architecture.md](docs/architecture.md)

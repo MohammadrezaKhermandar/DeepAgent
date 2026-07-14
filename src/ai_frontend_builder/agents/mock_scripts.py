@@ -22,6 +22,8 @@ from ai_frontend_builder.agents.scripted_model import (
 )
 from ai_frontend_builder.contracts.models import (
     FrontendReadinessReport,
+    GenerationPlan,
+    PageSpec,
     ReviewFinding,
     ReviewReport,
     to_json_dict,
@@ -827,5 +829,150 @@ def build_scripted_models(
         "code-review": ScriptedChatModel(
             responses=code_review_responses(project_id),
             model_name="code-review-scripted",
+        ),
+    }
+
+
+def frontend_generation_responses(
+    plan: GenerationPlan,
+    pages: list[PageSpec],
+) -> list[AIMessage]:
+    """Scripted frontend-developer tool calls for Phase 3 generation."""
+    from ai_frontend_builder.generation.product_sources import (
+        COMPONENT_SOURCES,
+        component_file_for,
+        error_source,
+        loading_source,
+        page_source,
+    )
+
+    responses: list[AIMessage] = [
+        ai_tool_call("read_generation_plan", {}, "fd-gen-plan"),
+    ]
+    # Emit components first
+    needed: set[str] = set()
+    for page in pages:
+        needed.update(page.components)
+    for name in sorted(needed):
+        if name not in COMPONENT_SOURCES:
+            continue
+        path = component_file_for(name)
+        responses.append(
+            ai_tool_call(
+                "write_generated_source_file",
+                {
+                    "relative_path": path,
+                    "content": COMPONENT_SOURCES[name],
+                    "category": "component",
+                    "component_id": name.lower(),
+                    "component_name": name,
+                    "client_required": False,
+                },
+                f"fd-comp-{name}",
+            )
+        )
+        responses.append(
+            ai_tool_call(
+                "register_generated_component",
+                {
+                    "id": name.lower(),
+                    "name": name,
+                    "relative_path": path,
+                    "client_required": False,
+                },
+                f"fd-reg-comp-{name}",
+            )
+        )
+
+    page_by_id = {p.id: p for p in pages}
+    for route_plan in plan.routes:
+        page = page_by_id[route_plan.page_id]
+        responses.append(
+            ai_tool_call(
+                "write_generated_source_file",
+                {
+                    "relative_path": route_plan.source_file,
+                    "content": page_source(page),
+                    "category": "page",
+                },
+                f"fd-page-{page.id}",
+            )
+        )
+        if route_plan.loading_file:
+            responses.append(
+                ai_tool_call(
+                    "write_generated_source_file",
+                    {
+                        "relative_path": route_plan.loading_file,
+                        "content": loading_source(page),
+                        "category": "state",
+                    },
+                    f"fd-loading-{page.id}",
+                )
+            )
+        if route_plan.error_file:
+            responses.append(
+                ai_tool_call(
+                    "write_generated_source_file",
+                    {
+                        "relative_path": route_plan.error_file,
+                        "content": error_source(page),
+                        "category": "state",
+                    },
+                    f"fd-error-{page.id}",
+                )
+            )
+        responses.append(
+            ai_tool_call(
+                "register_generated_route",
+                {
+                    "route": route_plan.route,
+                    "source_file": route_plan.source_file,
+                    "title_fa": route_plan.title_fa,
+                    "components_json": _dump(route_plan.components),
+                    "has_loading_state": True,
+                    "has_error_state": True,
+                    "has_empty_state": True,
+                },
+                f"fd-reg-route-{page.id}",
+            )
+        )
+
+    responses.append(ai_tool_call("finalize_generated_manifest", {}, "fd-finalize"))
+    responses.append(ai_text("Frontend generation complete for all planned routes."))
+    return responses
+
+
+def generation_coordinator_responses() -> list[AIMessage]:
+    return [
+        ai_tool_call("read_generation_plan", {}, "gen-coord-plan"),
+        ai_tool_call(
+            "task",
+            {
+                "description": (
+                    "Generate product-specific Next.js pages, section components, "
+                    "loading/error states, register routes/components, and finalize manifest."
+                ),
+                "subagent_type": "frontend-developer",
+            },
+            "gen-coord-task-fd",
+        ),
+        ai_text("Generation delegation complete."),
+    ]
+
+
+def build_generation_scripted_models(
+    *,
+    plan: GenerationPlan,
+    pages: list[PageSpec],
+) -> dict[str, ScriptedChatModel]:
+    return {
+        "coordinator": ScriptedChatModel(
+            responses=generation_coordinator_responses(),
+            model_name="generation-coordinator-scripted",
+        ),
+        "frontend-developer": ScriptedChatModel(
+            responses=frontend_generation_responses(plan, pages),
+            model_name="frontend-developer-generation-scripted",
         ),
     }

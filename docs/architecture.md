@@ -1,84 +1,42 @@
 # Architecture
 
-## Overview
-
-AI Frontend Builder is a Persian-first Deep Agent system that turns a natural-language brief into structured frontend specifications (Phase 2) and later a multi-page RTL Next.js application (Phase 3+).
+## Phase 3 hybrid generation
 
 ```text
-Brief → Workspace → TodoPlan → Product Analysis → Design/Branding (parallel when safe)
-  → UI/Motion → Frontend readiness → Spec review → Context/Memory update → Run summary
+Validated Phase 2 specs
+  → GenerationPlan
+  → NextProjectScaffolder (protected files)
+  → create_deep_agent + task(frontend-developer)
+  → GeneratedAppWriter tools
+  → GeneratedAppManifest
+  → StaticGeneratedAppValidator (no Node)
 ```
 
-Phase 2 stops before Next.js generation, package install, build, and source-code review.
+### Protected (deterministic)
 
-## Package layout
+`package.json`, `tsconfig.json`, `next.config.ts`, `postcss.config.mjs`, `eslint.config.mjs`,
+`components.json`, `src/app/layout.tsx`, `src/app/globals.css`, `src/lib/utils.ts`,
+`src/components/theme-provider.tsx`, `src/components/ui/direction.tsx`
 
-```text
-src/ai_frontend_builder/
-  cli/            Typer + Rich CLI (build / resume / status)
-  config/         pydantic-settings
-  contracts/      Pydantic v2 models + enums
-  filesystem/     WorkspaceManager + atomic JSON
-  memory/         TodoPlan + ProjectMemory + SQLite CheckpointRepository
-  context/        Concise Markdown context summary
-  skills/         Discoverable SKILL.md loader
-  tools/          Project-scoped tools + EventLogger + artifact contracts
-  agents/         Registry, subagent builders, ScriptedChatModel, FakeAgentRunner
-  coordinator/    CoordinatorService + system prompt (create_deep_agent)
-  errors.py       Typed orchestration exceptions
-```
+### Agent-owned
 
-## Phase 2 runtime layers
+Route pages, loading/error states, section components under `src/components/sections/`,
+manifest registration via generation tools.
 
-1. **CoordinatorService** — create/resume project runs, build the real Deep Agent graph, persist metadata, return `RunResult`.
-2. **Coordinator Deep Agent** — `create_deep_agent(...)` with specialist `subagents=`, project tools, SQLite checkpointer.
-3. **Specialists** — seven Deep Agents sub-agents invoked via the official `task` tool (`subagent_type=`).
-4. **Persistence** — ProjectMemory, context summary, `memory/checkpoints.sqlite3`, thread/run IDs, `logs/events.jsonl`.
-5. **Mock orchestration** — `ScriptedChatModel` per agent; tests never call OpenAI; E2E uses the real compiled graph.
+### Package compatibility set
 
-## Delegation
+Pinned in `generation/dependencies.py` (Next 15.2.x, React 19, Tailwind 4, next-themes,
+Radix primitives, `@fontsource-variable/vazirmatn`). No `*` versions. No install hooks.
 
-- Specialists are registered as Deep Agents `SubAgent` dicts (`name`, `description`, `system_prompt`, `tools`, `model`).
-- The Coordinator is **not** listed in `subagents=`.
-- `design-system` and `color-branding` may be delegated in one Coordinator turn with two `task` tool calls (official parallel pattern). Todo updates after validation stay sequential to avoid plan write races.
+## Limitations
 
-## Checkpoints and resume
+- Phase 3 writes source only.
+- Phase 3 does **not** install dependencies or claim the app compiles.
+- Build validation is Phase 4.
 
-- Checkpointer: LangGraph `SqliteSaver` from `langgraph-checkpoint-sqlite`.
-- Location: `workspace/<project-id>/memory/checkpoints.sqlite3`.
-- Lifecycle: `CheckpointRepository` opens/closes the DB connection per run (no global singleton).
-- `ProjectMemory.thread_id` is stable; resume reuses it and refuses to invent a new unrelated thread.
-- Resume skips stages whose outputs still validate against Pydantic contracts.
+## Memory / events
 
-## Memory layers
+Generation events: `generation_started`, `scaffold_created`, `frontend_generation_delegated`,
+`generated_file_written`, `manifest_created`, `static_validation_*`, `generation_completed`.
 
-1. **Execution state** — phase, todo status (`plan/plan.json`) + events
-2. **Project memory** — thread/run IDs, completed/failed agents, decisions, artifact refs (`memory/project-memory.json`)
-3. **Context summary** — short Markdown with path references (`memory/context-summary.md`) — never full JSON bodies
-4. **Conversation checkpoints** — LangGraph SQLite (not copied into ProjectMemory)
-
-## Skills
-
-Skills live in `skills/<name>/SKILL.md` with YAML frontmatter.  
-`SkillLoader` discovers them at runtime; invalid skills are skipped with warnings.
-
-## Phase status
-
-| Concern | Status |
-|---------|--------|
-| Contracts / workspace / CLI | Done (Phase 1) |
-| FakeAgentRunner fixture | Kept (compat) |
-| `create_deep_agent` Coordinator | Done (Phase 2) |
-| Specialist sub-agents + mock E2E | Done (Phase 2) |
-| SQLite checkpoints + resume | Done (Phase 2) |
-| Next.js generation | Phase 3 |
-| Build + source review + repair | Phase 4 |
-| Visual/a11y/SEO polish | Phase 5 |
-
-## Configuration
-
-- Model id: `OPENAI_MODEL` or `--model` (never hardcoded in agent construction)
-- Real runs require `OPENAI_API_KEY` at runtime only
-- Mock runs: `aifb build --mock-model` (scripted models, no network)
-- Workspace root: `WORKSPACE_ROOT` / `--output-dir`
-- Skills dir: `AIFB_SKILLS_DIR` (default repo `skills/`)
+Resume reuses `ProjectMemory.thread_id` and regenerates missing agent-owned files.

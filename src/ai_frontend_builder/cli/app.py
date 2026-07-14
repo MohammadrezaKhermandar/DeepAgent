@@ -122,9 +122,19 @@ def build_cmd(
         "--mock-model",
         help="Use deterministic scripted models on the real Deep Agent graph (no API key).",
     ),
+    regenerate: bool = typer.Option(
+        False,
+        "--regenerate",
+        help="Regenerate agent-owned product files (preserves protected scaffold).",
+    ),
+    skip_generation: bool = typer.Option(
+        False,
+        "--skip-generation",
+        help="Stop after Phase 2 specs (do not generate Next.js sources).",
+    ),
     verbose: bool = typer.Option(False, "--verbose", help="Print extra diagnostics."),
 ) -> None:
-    """Create a project and run Coordinator orchestration (Phase 2 specs)."""
+    """Create a project, run Phase 2 orchestration, then Phase 3 generation."""
     settings = get_settings()
     brief = _read_brief(brief_file, interactive=brief_file is None)
     workspace = _workspace(output_dir)
@@ -145,6 +155,8 @@ def build_cmd(
         settings=settings,
         mock_model=mock_model,
         model_name=model,
+        include_generation=not skip_generation,
+        regenerate=regenerate,
     )
     try:
         result = service.build(
@@ -161,27 +173,85 @@ def build_cmd(
 
     plan = TodoPlanService(workspace).load(result.project_id)
     done, total = plan.progress()
+    artifact = "specs/* + reports/* + memory/*"
+    if result.generated_app_path:
+        artifact += " + generated-app/"
     _print_status_panel(
         agent=COORDINATOR_NAME,
         phase=str(plan.current_phase),
         todo_progress=f"{done}/{total}",
-        artifact_path="specs/* + reports/* + memory/*",
+        artifact_path=artifact,
         build_status="not_run (Phase 4)",
         repair_iteration=0,
-        output_path=result.workspace,
+        output_path=result.generated_app_path or result.workspace,
         thread_id=result.thread_id,
         last_run_id=result.run_id,
     )
     if result.success:
         console.print(
-            f"[green]Phase 2 run completed:[/green] [bold]{result.project_id}[/bold]"
-            f" (mock={result.mock_model}, real_graph={result.used_real_graph})"
+            f"[green]Run completed:[/green] [bold]{result.project_id}[/bold]"
+            f" (mock={result.mock_model}, real_graph={result.used_real_graph}, "
+            f"generation={result.generation_passed})"
         )
     else:
         err_console.print(
-            f"[red]Phase 2 run failed:[/red] [bold]{result.project_id}[/bold]\n"
+            f"[red]Run failed:[/red] [bold]{result.project_id}[/bold]\n"
             f"{result.message}"
         )
+        raise typer.Exit(code=1)
+
+
+@app.command("generate")
+def generate_cmd(
+    project_id: str = typer.Argument(..., help="Existing project id with Phase 2 specs."),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+    model: str | None = typer.Option(None, "--model"),
+    mock_model: bool = typer.Option(
+        False,
+        "--mock-model",
+        help="Generate with scripted models on the real Deep Agent graph.",
+    ),
+    regenerate: bool = typer.Option(
+        False,
+        "--regenerate",
+        help="Regenerate agent-owned product files.",
+    ),
+) -> None:
+    """Generate generated-app/ from validated Phase 2 artifacts (no upstream re-analysis)."""
+    settings = get_settings()
+    workspace = _workspace(output_dir)
+    service = CoordinatorService(
+        workspace,
+        settings=settings,
+        mock_model=mock_model,
+        model_name=model,
+        include_generation=True,
+        regenerate=regenerate,
+    )
+    try:
+        result = service.generate(project_id, regenerate=regenerate)
+    except (ResumeFailureError, UnsupportedModelConfigError, AIFBError, WorkspaceError) as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    _print_status_panel(
+        agent="frontend-developer",
+        phase="frontend_development",
+        todo_progress="n/a",
+        artifact_path=result.generated_app_path or "generated-app/",
+        build_status="not_run (Phase 4)",
+        repair_iteration=0,
+        output_path=result.generated_app_path or result.workspace,
+        thread_id=result.thread_id,
+        last_run_id=result.run_id,
+    )
+    if result.success:
+        console.print(
+            f"[green]Generation completed:[/green] routes={result.routes_count} "
+            f"files={result.files_count}"
+        )
+    else:
+        err_console.print(f"[red]Generation failed:[/red] {result.message}")
         raise typer.Exit(code=1)
 
 
@@ -195,6 +265,11 @@ def resume_cmd(
         "--mock-model",
         help="Resume with scripted models on the real Deep Agent graph.",
     ),
+    regenerate: bool = typer.Option(
+        False,
+        "--regenerate",
+        help="Regenerate agent-owned product files during resume.",
+    ),
 ) -> None:
     """Resume an existing project using the same thread ID and checkpoints."""
     settings = get_settings()
@@ -204,6 +279,8 @@ def resume_cmd(
         settings=settings,
         mock_model=mock_model,
         model_name=model,
+        include_generation=True,
+        regenerate=regenerate,
     )
     try:
         result = service.resume(project_id)
@@ -217,10 +294,10 @@ def resume_cmd(
         agent=COORDINATOR_NAME,
         phase=str(plan.current_phase),
         todo_progress=f"{done}/{total}",
-        artifact_path="specs/* + reports/* + memory/*",
+        artifact_path=result.generated_app_path or "specs/* + reports/*",
         build_status="not_run (Phase 4)",
         repair_iteration=0,
-        output_path=result.workspace,
+        output_path=result.generated_app_path or result.workspace,
         thread_id=result.thread_id,
         last_run_id=result.run_id,
     )
@@ -281,6 +358,23 @@ def status_cmd(
         console.print("[yellow]Blockers:[/yellow]")
         for blocker in snap.blockers:
             console.print(f"- {blocker}")
+
+    gen = Table(title="Generation")
+    gen.add_column("Field")
+    gen.add_column("Value")
+    gen.add_row("State", snap.generation_state)
+    gen.add_row("Routes", str(snap.routes_generated))
+    gen.add_row("Files", str(snap.files_generated))
+    gen.add_row("Manifest", "yes" if snap.manifest_present else "no")
+    gen.add_row(
+        "Static validation",
+        "n/a"
+        if snap.static_validation_passed is None
+        else ("passed" if snap.static_validation_passed else "failed"),
+    )
+    gen.add_row("Blocking findings", str(snap.blocking_findings))
+    gen.add_row("generated-app", snap.generated_app_path or "(none)")
+    console.print(gen)
 
 
 def _current_agent_from_workspace(workspace: WorkspaceManager, project_id: str) -> str:

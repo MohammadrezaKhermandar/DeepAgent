@@ -163,6 +163,138 @@ class GeneratedFile(StrictModel):
     bytes: int | None = None
 
 
+class DependencySpec(StrictModel):
+    name: str
+    version: str
+    dev: bool = False
+
+
+class RouteGenerationPlan(StrictModel):
+    route: str
+    page_id: str
+    title_fa: str
+    source_file: str
+    sections: list[str] = Field(default_factory=list)
+    components: list[str] = Field(default_factory=list)
+    loading_file: str | None = None
+    error_file: str | None = None
+
+
+class GenerationFilePlan(StrictModel):
+    relative_path: str
+    category: str
+    generated_by: str
+    protected: bool = False
+    purpose: str = ""
+
+
+class GenerationPlan(StrictModel):
+    project_id: str
+    framework: str = "next.js-app-router"
+    language: LanguageCode = LanguageCode.FA
+    direction: Direction = Direction.RTL
+    package_manager: str = "pnpm"
+    shell_layout: str = "top-nav"
+    product_type: str = "marketing-website"
+    routes: list[RouteGenerationPlan] = Field(default_factory=list)
+    shared_components: list[str] = Field(default_factory=list)
+    page_components: list[str] = Field(default_factory=list)
+    required_dependencies: list[DependencySpec] = Field(default_factory=list)
+    protected_files: list[str] = Field(default_factory=list)
+    generation_order: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class GeneratedAppFile(StrictModel):
+    relative_path: str
+    category: str
+    generated_by: str
+    protected: bool = False
+    content_sha256: str
+    size_bytes: int
+
+
+class GeneratedRoute(StrictModel):
+    route: str
+    source_file: str
+    title_fa: str
+    components: list[str] = Field(default_factory=list)
+    has_loading_state: bool = False
+    has_error_state: bool = False
+    has_empty_state: bool = False
+
+
+class GeneratedComponent(StrictModel):
+    id: str
+    name: str
+    relative_path: str
+    client_required: bool = False
+
+
+class GeneratedAppManifest(StrictModel):
+    project_id: str
+    framework: str = "next.js-app-router"
+    shell_layout: str = "top-nav"
+    files: list[GeneratedAppFile] = Field(default_factory=list)
+    routes: list[GeneratedRoute] = Field(default_factory=list)
+    components: list[GeneratedComponent] = Field(default_factory=list)
+    protected_files: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class StaticValidationFinding(StrictModel):
+    id: str
+    severity: ReviewSeverity
+    category: str
+    relative_path: str
+    message: str
+    suggested_fix: str
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _validate_severity(cls, value: Any) -> Any:
+        if isinstance(value, ReviewSeverity):
+            return value
+        if isinstance(value, str):
+            try:
+                return ReviewSeverity(value)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid severity '{value}'. "
+                    f"Allowed: {[s.value for s in ReviewSeverity]}"
+                ) from exc
+        raise ValueError(f"Invalid severity type: {type(value)!r}")
+
+
+class StaticValidationReport(StrictModel):
+    project_id: str
+    passed: bool = False
+    findings: list[StaticValidationFinding] = Field(default_factory=list)
+    blocking_count: int = 0
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def recompute_blocking(self) -> None:
+        self.blocking_count = sum(
+            1 for finding in self.findings if finding.severity == ReviewSeverity.BLOCKING
+        )
+        self.passed = self.blocking_count == 0
+
+
+class FrontendGenerationResult(StrictModel):
+    project_id: str
+    run_id: str
+    generated_app_path: str
+    manifest_path: str
+    plan_path: str = "reports/generation-plan.json"
+    routes_count: int = 0
+    components_count: int = 0
+    files_count: int = 0
+    validation_passed: bool = False
+    blocking_findings: int = 0
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class BuildCheck(StrictModel):
     name: str
     command: list[str]
