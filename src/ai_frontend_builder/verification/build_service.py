@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import platform
 import subprocess
@@ -39,6 +40,7 @@ from ai_frontend_builder.verification.dependency_security import (
     NEXT_ADVISORY_REFERENCE,
     evaluate_dependency_security,
     extract_declared_next,
+    extract_nonblocking_audit_findings,
     extract_resolved_next,
     parse_pnpm_audit_json,
 )
@@ -478,21 +480,35 @@ class FrontendBuildService:
                 )
             )
         if moderate > 0 or low > 0:
-            warnings.append(
-                DependencySecurityFinding(
-                    dependency="production-dependencies",
-                    detected_version=f"moderate={moderate},low={low}",
-                    minimum_accepted_version="recorded as warning",
-                    severity="medium" if moderate else "low",
-                    advisory_reference="pnpm audit --prod --audit-level high",
-                    required_remediation=(
-                        "Optional: review moderate/low findings in audit logs."
-                    ),
-                    message=(
-                        f"Non-blocking audit findings: moderate={moderate} low={low}."
-                    ),
+            advisory_warnings = extract_nonblocking_audit_findings(sanitized_stdout)
+            if result.stdout_log_path:
+                stdout_log = self.workspace.path_build_logs(project_id) / Path(
+                    result.stdout_log_path
+                ).name
+                if stdout_log.is_file():
+                    with contextlib.suppress(OSError):
+                        advisory_warnings = extract_nonblocking_audit_findings(
+                            redact_secrets(stdout_log.read_text(encoding="utf-8"))
+                        )
+            if advisory_warnings:
+                warnings.extend(advisory_warnings)
+            else:
+                warnings.append(
+                    DependencySecurityFinding(
+                        dependency="production-dependencies",
+                        detected_version=f"moderate={moderate},low={low}",
+                        minimum_accepted_version="recorded as warning",
+                        severity="medium" if moderate else "low",
+                        advisory_reference="pnpm audit --prod --audit-level high",
+                        required_remediation=(
+                            "Optional: review moderate/low findings in audit logs."
+                        ),
+                        message=(
+                            f"Non-blocking audit findings: "
+                            f"moderate={moderate} low={low}."
+                        ),
+                    )
                 )
-            )
 
         # Non-zero exit with high/critical is expected; prefer parsed counts.
         # If JSON unparsable and exit failed without timeout, block.

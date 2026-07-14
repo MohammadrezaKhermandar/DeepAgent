@@ -25,6 +25,19 @@ workspace/*/generated-app/node_modules/
 workspace/*/generated-app/.next/
 workspace/*/memory/checkpoints.sqlite3
 workspace/*/reports/build-logs/
+workspace/*/reports/browser/
+workspace/*/reports/browser/screenshots/
+workspace/*/reports/browser/traces/
+workspace/*/reports/browser/playwright-report/
+workspace/*/reports/browser/test-results/
+
+# Playwright / browser caches (never commit)
+.playwright/
+playwright-report/
+test-results/
+blob-report/
+**/ms-playwright/
+**/Playwright/
 
 # IDE
 .idea/

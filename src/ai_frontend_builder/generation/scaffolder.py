@@ -13,6 +13,14 @@ from ai_frontend_builder.contracts.models import (
     RequirementsSpec,
 )
 from ai_frontend_builder.generation.dependencies import TEMPLATE_VERSION
+from ai_frontend_builder.generation.playwright_templates import (
+    accessibility_spec_ts,
+    playwright_config_ts,
+    routes_ts,
+    runtime_spec_ts,
+    seo_spec_ts,
+    visual_spec_ts,
+)
 from ai_frontend_builder.generation.writer import GeneratedAppWriter, WrittenFileMeta
 
 
@@ -51,7 +59,8 @@ def _token_map(tokens: list[DesignTokenSpec], branding: BrandingSpec) -> dict[st
         "dark-fg": neutrals[4],
         "dark-card": neutrals[1],
         "dark-border": neutrals[2],
-        "dark-muted": neutrals[2],
+        # Slate-400: sufficient AA contrast on dark-bg / dark-card (axe color-contrast).
+        "dark-muted": "#94A3B8",
     }
 
 
@@ -78,6 +87,14 @@ class NextProjectScaffolder:
         self._write("postcss.config.mjs", self._postcss(), allow_protected=True)
         self._write("eslint.config.mjs", self._eslint(), allow_protected=True)
         self._write("components.json", self._components_json(), allow_protected=True)
+        self._write("playwright.config.ts", self._playwright_config(), allow_protected=True)
+        self._write("e2e/routes.ts", self._e2e_routes(), allow_protected=True)
+        self._write("e2e/visual.spec.ts", self._e2e_visual(), allow_protected=True)
+        self._write(
+            "e2e/accessibility.spec.ts", self._e2e_accessibility(), allow_protected=True
+        )
+        self._write("e2e/seo.spec.ts", self._e2e_seo(), allow_protected=True)
+        self._write("e2e/runtime.spec.ts", self._e2e_runtime(), allow_protected=True)
         self._write("README.md", self._readme(branding), allow_protected=False)
         self._write(
             "src/app/globals.css",
@@ -180,10 +197,28 @@ class NextProjectScaffolder:
                     "paths": {"@/*": ["./src/*"]},
                 },
                 "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-                "exclude": ["node_modules"],
+                "exclude": ["node_modules", "e2e", "playwright.config.ts"],
             },
             indent=2,
         )
+
+    def _playwright_config(self) -> str:
+        return playwright_config_ts()
+
+    def _e2e_routes(self) -> str:
+        return routes_ts()
+
+    def _e2e_visual(self) -> str:
+        return visual_spec_ts()
+
+    def _e2e_accessibility(self) -> str:
+        return accessibility_spec_ts()
+
+    def _e2e_seo(self) -> str:
+        return seo_spec_ts()
+
+    def _e2e_runtime(self) -> str:
+        return runtime_spec_ts()
 
     def _next_config(self) -> str:
         return """import type { NextConfig } from "next";

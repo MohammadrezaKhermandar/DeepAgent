@@ -161,6 +161,13 @@ def test_arbitrary_command_arguments_rejected() -> None:
         "high",
         "--json",
     )
+    assert COMMAND_ARGV[BuildCommandType.PLAYWRIGHT_INSTALL_CHROMIUM] == (
+        "exec",
+        "playwright",
+        "install",
+        "chromium",
+    )
+    assert COMMAND_ARGV[BuildCommandType.BROWSER_AUDIT] == ("exec", "playwright", "test")
     for cmd in (
         BuildCommandType.INSTALL_LOCKFILE,
         BuildCommandType.INSTALL_DEPENDENCIES,
@@ -831,7 +838,7 @@ def test_real_frontend_integration_build(seeded_workspace: WorkspaceManager) -> 
 def _base_pkg(**overrides: object) -> dict:
     data: dict = {
         "packageManager": "pnpm@9.15.0",
-        "aifb": {"templateVersion": "4.1.0"},
+        "aifb": {"templateVersion": "5.0.0"},
         "scripts": {
             "dev": "x",
             "build": "x",

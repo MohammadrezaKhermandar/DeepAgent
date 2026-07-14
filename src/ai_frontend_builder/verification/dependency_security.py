@@ -404,3 +404,90 @@ def parse_pnpm_audit_json(payload: str | dict[str, Any]) -> dict[str, int]:
         "moderate": int(vulns.get("moderate") or 0),
         "low": int(vulns.get("low") or 0),
     }
+
+
+def extract_nonblocking_audit_findings(
+    payload: str | dict[str, Any],
+) -> list[DependencySecurityFinding]:
+    """Map moderate/low pnpm advisories to warning findings (package + GHSA/CVE)."""
+    data: dict[str, Any]
+    if isinstance(payload, str):
+        counts = parse_pnpm_audit_json(payload)
+        if counts.get("parse_error"):
+            return []
+        try:
+            data = json.loads(payload.strip())
+        except json.JSONDecodeError:
+            # Reuse count parser's multi-object logic by accepting empty.
+            decoder = json.JSONDecoder()
+            text = payload.strip()
+            last_obj: dict[str, Any] | None = None
+            idx = 0
+            while idx < len(text):
+                while idx < len(text) and text[idx].isspace():
+                    idx += 1
+                if idx >= len(text):
+                    break
+                try:
+                    obj, end = decoder.raw_decode(text, idx)
+                except json.JSONDecodeError:
+                    break
+                if isinstance(obj, dict):
+                    last_obj = obj
+                idx = end
+            if last_obj is None:
+                return []
+            data = last_obj
+    else:
+        data = payload
+
+    advisories = data.get("advisories") if isinstance(data, dict) else None
+    if not isinstance(advisories, dict):
+        return []
+
+    findings: list[DependencySecurityFinding] = []
+    for advisory in advisories.values():
+        if not isinstance(advisory, dict):
+            continue
+        severity = str(advisory.get("severity") or "").lower()
+        if severity not in {"moderate", "low"}:
+            continue
+        module = str(advisory.get("module_name") or "unknown")
+        versions = ""
+        findings_list = advisory.get("findings") or []
+        if isinstance(findings_list, list) and findings_list:
+            first = findings_list[0]
+            if isinstance(first, dict):
+                versions = str(first.get("version") or "")
+                paths = first.get("paths") or []
+                path_hint = paths[0] if isinstance(paths, list) and paths else ""
+            else:
+                path_hint = ""
+        else:
+            path_hint = ""
+        ghsa = str(advisory.get("github_advisory_id") or "")
+        cves = advisory.get("cves") or []
+        cve = cves[0] if isinstance(cves, list) and cves else ""
+        title = str(advisory.get("title") or "advisory")
+        url = str(advisory.get("url") or ghsa)
+        findings.append(
+            DependencySecurityFinding(
+                dependency=module,
+                detected_version=versions or "unknown",
+                minimum_accepted_version=str(
+                    advisory.get("patched_versions") or "see advisory"
+                ),
+                severity="medium" if severity == "moderate" else "low",
+                advisory_reference=ghsa or url or title,
+                required_remediation=(
+                    "Documented warning only. Prefer Next.js upstream resolution "
+                    "for transitive deps; do not agent-patch package.json."
+                ),
+                message=(
+                    f"{title} ({ghsa or 'advisory'}"
+                    f"{f', {cve}' if cve else ''})"
+                    f"{f' via {path_hint}' if path_hint else ''}."
+                ),
+            )
+        )
+    return findings

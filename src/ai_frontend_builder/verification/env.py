@@ -55,6 +55,18 @@ _ALLOWED_EXACT = frozenset(
         "COREPACK_ENABLE_AUTO_PIN",
         "COREPACK_HOME",
         "PNPM_HOME",
+        # Phase 5 browser audit (preview + Playwright)
+        "PLAYWRIGHT_BASE_URL",
+        "AIFB_PREVIEW_BASE_URL",
+        "AIFB_AUDIT_ROUTES",
+        "AIFB_BROWSER_REPORT_DIR",
+        "AIFB_HEADED",
+        "AIFB_KEEP_TRACES",
+        "AIFB_RUN_ID",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_HTML_REPORT",
+        "PLAYWRIGHT_DOWNLOAD_HOST",
+        "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD",
     }
 )
 

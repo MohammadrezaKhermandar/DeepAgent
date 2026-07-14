@@ -35,9 +35,10 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-m \"not frontend_integration\""
+addopts = "-m \"not frontend_integration and not browser_integration\""
 markers = [
     "frontend_integration: real Node/pnpm install+audit+lint+typecheck+build (slow, network)",
+    "browser_integration: real Chromium Playwright production preview audit (slow, network)",
 ]
 
 [tool.ruff]

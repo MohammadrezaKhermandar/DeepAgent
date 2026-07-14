@@ -31,7 +31,7 @@
   (e.g. [GHSA-26hh-7cqf-hhc6](https://github.com/vercel/next.js/security/advisories/GHSA-26hh-7cqf-hhc6) /
   CVE-2026-45109 and related fixes shipped in [v15.5.18](https://github.com/vercel/next.js/releases/tag/v15.5.18)).
 - Minimum accepted on the 15.x line: **`next@15.5.18`** (Phase 4.1 does **not** migrate to Next.js 16).
-- Deterministic pins live in `generation/dependencies.py` (`TEMPLATE_VERSION=4.1.0`).
+- Deterministic pins live in `generation/dependencies.py` (`TEMPLATE_VERSION=5.0.0`).
 - `react` / `react-dom` remain exact `19.0.0` (compatible with official next@15.5.18 peers).
 - `eslint-config-next` tracks Next at `15.5.18`.
 - Agents never choose dependency versions; `frontend-developer` cannot modify `package.json`.
@@ -84,3 +84,42 @@ Verification **never** silently upgrades dependencies.
 3. Regenerate apps via `NextProjectScaffolder` (not agent edits).
 4. Let Phase 4 recreate `pnpm-lock.yaml` through allowlisted pnpm.
 5. Re-run verification (policy + audit + lint/typecheck/build).
+6. Re-run Phase 5 browser audit when template or agent-owned UI changes invalidate prior browser evidence.
+
+## Phase 5 controls
+
+### PreviewServerManager
+
+- Production preview only: `pnpm start` after a successful `pnpm build`.
+- Hostname restricted to `127.0.0.1` / `localhost`; non-local host bindings rejected.
+- No public URLs, tunnels, or reverse-proxy exposure.
+- Preview process always terminated after audit; logs sanitized and size-limited.
+- **`next dev` is never used** for the final audit pipeline.
+
+### SafeCommandRunner (Playwright extensions)
+
+- `PLAYWRIGHT_INSTALL_CHROMIUM` → exact argv `exec playwright install chromium` (no extra packages or channels).
+- `BROWSER_AUDIT` → exact argv `exec playwright test` (no arbitrary spec paths or flags from agents).
+- `shell=False`; cwd = `generated-app/` only.
+- Child environment allowlist extended for Phase 5 only:
+  `PLAYWRIGHT_BASE_URL`, `AIFB_PREVIEW_BASE_URL`, `AIFB_AUDIT_ROUTES`, `AIFB_BROWSER_REPORT_DIR`,
+  `AIFB_HEADED`, `AIFB_KEEP_TRACES`, `AIFB_RUN_ID`, `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_HTML_REPORT`.
+- Secret-bearing env vars still stripped; OpenAI credentials never forwarded to Node/pnpm/Playwright.
+
+### Protected browser scaffold
+
+- `playwright.config.ts` and `e2e/*` are protected (scaffolder-owned, exact pins).
+- Agents cannot add dependencies or modify Playwright config via repair tools.
+- `@playwright/test@1.61.1` and `@axe-core/playwright@4.12.1` are dev-only exact pins under `TEMPLATE_VERSION=5.0.0`.
+
+### Artifacts and gitignore
+
+- Browser outputs live under `workspace/*/reports/browser/` (screenshots, reports, gallery, traces).
+- Playwright browser caches (`.playwright/`, `**/ms-playwright/`, `test-results/`, etc.) are gitignored.
+- ProjectMemory and context summaries store **path refs only** — never full screenshot bytes or trace payloads.
+
+### Claims agents must not make
+
+- Full WCAG compliance (axe detects automatically testable issues only).
+- SEO ranking guarantees or production canonical URLs without configured base URL.
+- Pixel regression, Figma handoff, deploy, or public preview.
